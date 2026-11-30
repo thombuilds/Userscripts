@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.8
+// @version      1.5.9
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -426,8 +426,9 @@
     }
     /* Header layout (built by JS, 3h):
          [Home] [icon r/name ☆] ........ [mail 🔔 💬 🛡 user ▾]
-         [Home] [hot | new | top …]
-       Home is big and spans both rows. Missing pieces just leave a gap. */
+         [Home] [🔍 Search r/name                            ]
+                [hot | new | top …]
+       Home is big and spans the first two rows. Missing pieces just leave a gap. */
     #header-bottom-left {
       max-width: var(--nw-feed-width);
       margin: 0 auto !important;
@@ -436,10 +437,11 @@
       box-sizing: border-box;
       padding: 8px 12px 0 !important;
       display: grid !important;
-      grid-template-columns: auto minmax(0, max-content) auto minmax(30px, 1fr) auto;
+      grid-template-columns: auto minmax(0, max-content) auto minmax(0, 1fr) auto;
       grid-template-areas:
-        "home name star search user"
-        "home tabs tabs tabs tabs";
+        "home name   star   .      user"
+        "home search search search search"
+        ".    tabs   tabs   tabs   tabs";
       align-items: center;
       gap: 8px 10px;
     }
@@ -538,30 +540,14 @@
     }
     .nw-fav-toggle.nw-on { --nw-icon: ${ICONS.starred}; color: var(--nw-accent) !important; }
 
-    /* Search box between the subreddit name and the user bar (JS 3h).
-       Searches the current subreddit when there is one. "/" focuses it.
-       It takes whatever room the row has left (up to 240px); with less than
-       ~150px it becomes a round button that opens over the name when clicked. */
-    .nw-search {
-      position: relative;
-      height: 30px;
-      margin: 0 !important;
-      container-type: inline-size;
-    }
-    .nw-search-box {
-      position: absolute;
-      top: 0;
-      right: 0;
-      width: min(240px, 100%);
-      height: 30px;
-      border-radius: 999px;
-      background: var(--nw-bg);
-      z-index: 2;
-    }
+    /* Search box under the subreddit name (JS 3h). Searches the current
+       subreddit when there is one. "/" focuses it. */
+    .nw-search { margin: 0 !important; }
+    .nw-search-box { position: relative; display: block; }
     .nw-search-box::before {
       content: "";
       position: absolute;
-      left: 8px;
+      left: 10px;
       top: 8px;
       width: 14px;
       height: 14px;
@@ -576,7 +562,7 @@
       height: 30px;
       box-sizing: border-box;
       margin: 0;
-      padding: 0 10px 0 30px !important;
+      padding: 0 12px 0 32px !important;
       border: none !important;
       border-radius: 999px !important;
       background: var(--nw-fill) !important;
@@ -586,15 +572,6 @@
     }
     .nw-search input::placeholder { color: var(--nw-text-muted); }
     .nw-search input:focus { box-shadow: 0 0 0 2px var(--nw-accent); }
-    @container (max-width: 150px) {
-      .nw-search-box { width: 30px; }
-      .nw-search input { padding: 0 !important; cursor: pointer; color: transparent !important; }
-      .nw-search input::placeholder { color: transparent; }
-      .nw-search-box:hover input { background: color-mix(in srgb, var(--nw-accent) 14%, transparent) !important; }
-      .nw-search-box:focus-within { width: 240px; }
-      .nw-search-box:focus-within input { padding: 0 10px 0 30px !important; cursor: text; color: var(--nw-text) !important; }
-      .nw-search-box:focus-within input::placeholder { color: var(--nw-text-muted); }
-    }
 
     /* User bar: [mail] [modmail] [avatar name ▾] at the end of the row.
        Reddit's own box is hidden once ours is built (logged out it stays). */

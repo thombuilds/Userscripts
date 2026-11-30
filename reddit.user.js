@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.6
+// @version      1.5.7
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -341,6 +341,7 @@
     crosspost: svgIcon("<path d='M17 1l4 4-4 4'/><path d='M3 11V9a4 4 0 0 1 4-4h14'/><path d='M7 23l-4-4 4-4'/><path d='M21 13v2a4 4 0 0 1-4 4H3'/>"),
     // Header (3h)
     home: svgIcon("<path d='M3 10.5L12 3l9 7.5'/><path d='M5 9v11h5v-6h4v6h5V9'/>"),
+    search: svgIcon("<circle cx='11' cy='11' r='7'/><path d='M20 20l-3.5-3.5'/>"),
     star: svgIcon(STAR),
     starred: svgIcon(STAR, "black"),
     mail: svgIcon("<rect x='3' y='5' width='18' height='14' rx='2'/><path d='M3 7l9 6 9-6'/>"),
@@ -437,7 +438,7 @@
       display: grid !important;
       grid-template-columns: auto minmax(0, max-content) auto minmax(0, 1fr) auto;
       grid-template-areas:
-        "home name star . user"
+        "home name star search user"
         "home tabs tabs tabs tabs";
       align-items: center;
       gap: 8px 10px;
@@ -447,6 +448,7 @@
     #header-bottom-left > .pagename       { grid-area: name; min-width: 0; }
     #header-bottom-left > .nw-fav-toggle  { grid-area: star; }
     #header-bottom-left > .nw-user        { grid-area: user; justify-self: end; }
+    #header-bottom-left > .nw-search      { grid-area: search; justify-self: end; }
     #header-bottom-left > .tabmenu        { grid-area: tabs; justify-self: start; max-width: 100%; box-sizing: border-box; }
     /* More tabs than fit: scroll sideways instead of running off the edge */
     #header .tabmenu { overflow-x: auto; scrollbar-width: none; }
@@ -535,6 +537,43 @@
       --nw-icon: ${ICONS.star};
     }
     .nw-fav-toggle.nw-on { --nw-icon: ${ICONS.starred}; color: var(--nw-accent) !important; }
+
+    /* Search box between the subreddit name and the user bar (JS 3h).
+       Searches the current subreddit when there is one. "/" focuses it. */
+    .nw-search {
+      position: relative;
+      display: flex;
+      width: 240px;
+      max-width: 100%;
+      margin: 0 !important;
+    }
+    .nw-search::before {
+      content: "";
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      width: 14px;
+      height: 14px;
+      transform: translateY(-50%);
+      background-color: var(--nw-text-muted);
+      -webkit-mask: ${ICONS.search} center / contain no-repeat;
+      mask: ${ICONS.search} center / contain no-repeat;
+      pointer-events: none;
+    }
+    .nw-search input {
+      width: 100%;
+      height: 30px;
+      box-sizing: border-box;
+      padding: 0 10px 0 30px !important;
+      border: none !important;
+      border-radius: 999px !important;
+      background: var(--nw-fill) !important;
+      color: var(--nw-text) !important;
+      font: 500 13px/1 var(--nw-font) !important;
+      outline: none;
+    }
+    .nw-search input::placeholder { color: var(--nw-text-muted); }
+    .nw-search input:focus { box-shadow: 0 0 0 2px var(--nw-accent); }
 
     /* User bar: [mail] [modmail] [avatar name ▾] at the end of the row.
        Reddit's own box is hidden once ours is built (logged out it stays). */
@@ -2510,14 +2549,56 @@
       loadSubIcons(new Map([[sub.toLowerCase(), avatar]]));
     }
 
+    setupSearch(headerLeft, sub);
     setupUserBar(headerLeft);
 
     // Everything else Reddit keeps in this row (its logo link, spacers) is
     // already hidden or empty, but would still take a grid cell: drop it.
-    const keep = ".nw-home, .pagename, .nw-fav-toggle, .tabmenu, .nw-user";
+    const keep = ".nw-home, .pagename, .nw-fav-toggle, .tabmenu, .nw-search, .nw-user";
     [...headerLeft.children].forEach((el) => {
       if (!el.matches(keep)) el.classList.add("nw-gone");
     });
+  }
+
+  // Search box: inside a subreddit it searches just that subreddit (old
+  // reddit's /r/name/search?restrict_sr=on), elsewhere all of Reddit. On a
+  // search page it shows the current query. "/" anywhere focuses it.
+  function setupSearch(headerLeft, sub) {
+    const form = document.createElement("form");
+    form.className = "nw-search";
+    form.setAttribute("role", "search");
+    const input = document.createElement("input");
+    input.type = "search";
+    input.name = "q";
+    input.autocomplete = "off";
+    input.placeholder = sub ? `Search r/${sub}` : "Search Reddit";
+    input.setAttribute("aria-label", input.placeholder);
+    if (/\/search\/?$/.test(location.pathname)) {
+      input.value = new URLSearchParams(location.search).get("q") || "";
+    }
+    form.appendChild(input);
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = input.value.trim();
+      if (!q) return;
+      const params = new URLSearchParams({ q });
+      if (sub) params.set("restrict_sr", "on");
+      location.href = `${sub ? `/r/${encodeURIComponent(sub)}` : ""}/search?${params}`;
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") input.blur();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target;
+      if (t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
+      e.preventDefault();
+      input.focus();
+      input.select();
+    });
+
+    headerLeft.appendChild(form);
   }
 
   // Which of our icons a link in Reddit's user box gets (by id or address),

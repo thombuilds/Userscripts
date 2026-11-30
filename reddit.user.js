@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.7
+// @version      1.5.8
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -436,7 +436,7 @@
       box-sizing: border-box;
       padding: 8px 12px 0 !important;
       display: grid !important;
-      grid-template-columns: auto minmax(0, max-content) auto minmax(0, 1fr) auto;
+      grid-template-columns: auto minmax(0, max-content) auto minmax(30px, 1fr) auto;
       grid-template-areas:
         "home name star search user"
         "home tabs tabs tabs tabs";
@@ -448,7 +448,7 @@
     #header-bottom-left > .pagename       { grid-area: name; min-width: 0; }
     #header-bottom-left > .nw-fav-toggle  { grid-area: star; }
     #header-bottom-left > .nw-user        { grid-area: user; justify-self: end; }
-    #header-bottom-left > .nw-search      { grid-area: search; justify-self: end; }
+    #header-bottom-left > .nw-search      { grid-area: search; justify-self: stretch; }
     #header-bottom-left > .tabmenu        { grid-area: tabs; justify-self: start; max-width: 100%; box-sizing: border-box; }
     /* More tabs than fit: scroll sideways instead of running off the edge */
     #header .tabmenu { overflow-x: auto; scrollbar-width: none; }
@@ -539,31 +539,43 @@
     .nw-fav-toggle.nw-on { --nw-icon: ${ICONS.starred}; color: var(--nw-accent) !important; }
 
     /* Search box between the subreddit name and the user bar (JS 3h).
-       Searches the current subreddit when there is one. "/" focuses it. */
+       Searches the current subreddit when there is one. "/" focuses it.
+       It takes whatever room the row has left (up to 240px); with less than
+       ~150px it becomes a round button that opens over the name when clicked. */
     .nw-search {
       position: relative;
-      display: flex;
-      width: 240px;
-      max-width: 100%;
+      height: 30px;
       margin: 0 !important;
+      container-type: inline-size;
     }
-    .nw-search::before {
+    .nw-search-box {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: min(240px, 100%);
+      height: 30px;
+      border-radius: 999px;
+      background: var(--nw-bg);
+      z-index: 2;
+    }
+    .nw-search-box::before {
       content: "";
       position: absolute;
-      left: 10px;
-      top: 50%;
+      left: 8px;
+      top: 8px;
       width: 14px;
       height: 14px;
-      transform: translateY(-50%);
       background-color: var(--nw-text-muted);
       -webkit-mask: ${ICONS.search} center / contain no-repeat;
       mask: ${ICONS.search} center / contain no-repeat;
       pointer-events: none;
     }
     .nw-search input {
+      display: block;
       width: 100%;
       height: 30px;
       box-sizing: border-box;
+      margin: 0;
       padding: 0 10px 0 30px !important;
       border: none !important;
       border-radius: 999px !important;
@@ -574,6 +586,15 @@
     }
     .nw-search input::placeholder { color: var(--nw-text-muted); }
     .nw-search input:focus { box-shadow: 0 0 0 2px var(--nw-accent); }
+    @container (max-width: 150px) {
+      .nw-search-box { width: 30px; }
+      .nw-search input { padding: 0 !important; cursor: pointer; color: transparent !important; }
+      .nw-search input::placeholder { color: transparent; }
+      .nw-search-box:hover input { background: color-mix(in srgb, var(--nw-accent) 14%, transparent) !important; }
+      .nw-search-box:focus-within { width: 240px; }
+      .nw-search-box:focus-within input { padding: 0 10px 0 30px !important; cursor: text; color: var(--nw-text) !important; }
+      .nw-search-box:focus-within input::placeholder { color: var(--nw-text-muted); }
+    }
 
     /* User bar: [mail] [modmail] [avatar name ▾] at the end of the row.
        Reddit's own box is hidden once ours is built (logged out it stays). */
@@ -2576,7 +2597,11 @@
     if (/\/search\/?$/.test(location.pathname)) {
       input.value = new URLSearchParams(location.search).get("q") || "";
     }
-    form.appendChild(input);
+    const box = document.createElement("label");
+    box.className = "nw-search-box";
+    box.title = input.placeholder;
+    box.appendChild(input);
+    form.appendChild(box);
 
     form.addEventListener("submit", (e) => {
       e.preventDefault();

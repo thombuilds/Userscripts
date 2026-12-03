@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.14.3
-// @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
-// @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
+// @version      1.15.0
+// @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube/youtube.user.js
+// @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube/youtube.user.js
 // @match        https://www.youtube.com/*
 // @run-at       document-start
 // @inject-into  auto
@@ -162,6 +162,12 @@
     // The links under the sidebar (About, Press, Copyright… © Google LLC).
     hideGuideFooter: true,
 
+    // ---- Home feed ----
+    // Hide Home ("For you") videos YouTube labels "N years ago" with N at least
+    // this. YouTube goes from "11 months ago" to "1 year ago", so 1 = older than
+    // a year. 0 = show everything. English UI only.
+    homeHideOlderThanYears: 1,
+
     // ---- Grids (Home, Subscriptions, channel pages, and our Podcasts page) ----
     // Every video grid shows tilesPerRow tiles per row. In a narrow window it
     // drops columns rather than make tiles narrower than tileMinWidth px.
@@ -175,7 +181,7 @@
     debug: false,
   };
 
-  const VERSION = "1.14.3"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.15.0"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -2533,6 +2539,34 @@
     if (pending) setTimeout(scheduleTick, 2100); // let a heading-less shelf through even if nothing else changes
   }
 
+  /**
+   * Home feed: hide tiles older than CONFIG.homeHideOlderThanYears, read from
+   * the tile's "3 years ago" text. Only whole metadata pieces are matched
+   * ("2 years ago", "Streamed 2 years ago"), never the title. Rechecked when
+   * YouTube reuses a tile for another video. UNSURE: element names.
+   */
+  const AGE_ONLY_RE = new RegExp(`^(?:streamed\\s+|premiered\\s+)?${AGO_RE.source}$`, "i");
+  function hideOldHomeVideos() {
+    const minYears = CONFIG.homeHideOlderThanYears;
+    if (!minYears) return;
+    for (const tile of document.querySelectorAll('ytd-browse[page-subtype="home"] ytd-rich-item-renderer')) {
+      const href = tile.querySelector('a[href*="/watch?v="]')?.getAttribute("href") || "";
+      if (!href || tile.dataset.ytpodAge === href) continue;
+      let age = null; // null = no upload time rendered yet (or none: mixes, live)
+      for (const el of tile.querySelectorAll("span, yt-formatted-string")) {
+        if (el.closest("#video-title, h3")) continue;
+        const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+        const m = AGE_ONLY_RE.exec(text);
+        if (!m) continue;
+        age = unitOf(m[2]) === "year" ? Number(m[1]) : 0;
+        break;
+      }
+      if (age === null) continue; // try again on the next tick
+      tile.dataset.ytpodAge = href;
+      hideEl(tile, age >= minYears);
+    }
+  }
+
   // UNSURE: page-subtype attribute.
   const shelfHoldCss = () => CONFIG.hideShelves.length ? `
       ytd-browse[page-subtype="subscriptions"] :is(ytd-rich-section-renderer, ytd-shelf-renderer):not([data-ytpod-shelf]) { display: none !important; }` : "";
@@ -2733,6 +2767,7 @@
       watchGrids();
       hideShortsByText();
       hideShelvesByTitle();
+      hideOldHomeVideos();
       hideGuideSections();
       compactSidebar();
       sbSync();

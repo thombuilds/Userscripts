@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.9
+// @version      1.5.10
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -1614,6 +1614,76 @@
     .nw-article-note { flex: 1; color: var(--nw-text-muted); font-size: 12px; }
     .nw-article-open { margin-left: auto; color: var(--nw-accent) !important; font-weight: 600; text-decoration: none; }
     .nw-article-status { color: var(--nw-text-muted); font-size: 14px; }
+
+    /* ---------- 2.17 Inbox messages (/message/…) --------------------- */
+    /* Each message is a card like a post: [subject on top] then
+       [votes] [from… / text / buttons]. Reddit paints unread ones with a
+       light grey box and orange header, which our light text can't sit on. */
+    .thing.message {
+      display: flex !important;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 6px 10px;
+      background: var(--nw-card) !important;
+      border: none !important;
+      border-radius: var(--nw-radius) !important;
+      box-shadow: var(--nw-shadow);
+      -webkit-backdrop-filter: var(--nw-blur);
+      backdrop-filter: var(--nw-blur);
+      padding: 12px 14px 10px !important;
+      margin: 0 0 10px 0 !important;
+    }
+    /* Unread: an accent bar on the left instead of Reddit's grey box */
+    .thing.message.new { box-shadow: inset 3px 0 0 var(--nw-accent), var(--nw-shadow); }
+    .thing.message > .parent:empty, .thing.message > .clearleft { display: none !important; }
+    .thing.message > .subject { order: 0; flex-basis: 100%; margin: 0 !important; }
+    .thing.message > .midcol  { order: 1; float: none !important; margin: 0 !important; }
+    .thing.message > .entry   { order: 2; flex: 1 1 0; min-width: 0; }
+    .thing.message > .child   { order: 3; flex-basis: 100%; }
+    .thing.message .entry {
+      background: transparent !important;
+      border: none !important;
+      padding: 0 !important;
+      margin: 0 !important;
+    }
+
+    /* "post reply  Post title" */
+    .message .subject {
+      font-size: 13px !important;
+      font-weight: 600 !important;
+      color: var(--nw-text-muted) !important;
+    }
+    .message .subject a.title {
+      color: var(--nw-text) !important;
+      font-size: 15px !important;
+      font-style: normal !important;
+      font-weight: 600 !important;
+      margin-left: 6px !important;
+    }
+    .message .subject a.title:hover { color: var(--nw-accent) !important; }
+
+    /* "from user via r/sub sent 13 hours ago": quiet, name stands out */
+    .message .tagline, .message .tagline .head, .message .tagline b,
+    .message .tagline a, .message .tagline time {
+      color: var(--nw-text-muted) !important;
+      font-weight: 400 !important;
+      font-size: 12px !important;
+    }
+    .message .tagline a.author { color: var(--nw-text) !important; font-weight: 600 !important; }
+    .message .tagline a:hover { color: var(--nw-accent) !important; }
+
+    .message .md, .message.was-comment .md { margin: 4px 0 0 !important; }
+    .message .md p:last-child { margin-bottom: 0 !important; }
+
+    /* context · full comments · report · block user · reply */
+    .message .buttons { margin: 6px 0 0 !important; padding: 0 !important; }
+    .message .buttons li { padding: 0 12px 0 0 !important; }
+    .message .buttons li a {
+      color: var(--nw-text-muted) !important;
+      font-size: 12px !important;
+      font-weight: 500 !important;
+    }
+    .message .buttons li a:hover { color: var(--nw-accent) !important; }
   `;
 
   // Inject immediately. At document-start <head> may not exist yet,

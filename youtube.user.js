@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.16.3
+// @version      1.16.4
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -1808,8 +1808,12 @@
       }
       /* Theater mode pillarboxes the video inside the wide container, so the
          rounded container alone leaves the video's own corners square. */
-      ytd-watch-flexy[theater]:not([fullscreen]) #movie_player:not(:fullscreen) video.html5-main-video {
+      /* clip-path, not just border-radius: Safari draws <video> on its own
+         layer and often ignores border-radius on it. */
+      ytd-watch-flexy[theater]:not([fullscreen]) #movie_player:not(:fullscreen) video.html5-main-video,
+      ytd-watch-flexy[full-bleed-player]:not([fullscreen]) #movie_player:not(:fullscreen) video.html5-main-video {
         border-radius: ${r}px !important;
+        clip-path: inset(0 round ${r}px) !important;
       }`;
     }
     if (CONFIG.hideSubtitles)

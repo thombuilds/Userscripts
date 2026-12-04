@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.15.1
+// @version      1.16.0
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -112,6 +112,9 @@
     autoLoadMarginPx: 1200, // start loading this far before the actual bottom
 
     // ---- Player ----
+    // Rounded corners on the video player (px). 0 = YouTube's own square corners.
+    // Not applied in fullscreen.
+    playerRadius: 12,
     hideSubtitles: true, // CC button + the captions themselves
     hideAirPlay: true,
     forceHighestQuality: true,
@@ -1789,6 +1792,15 @@
       ytd-watch-flexy #secondary yt-lockup-view-model h3 * { font-size: 14px !important; line-height: 20px !important; }
       ytd-watch-flexy #secondary yt-lockup-view-model [class*="metadata"] [class*="metadata-row"],
       ytd-watch-flexy #secondary yt-lockup-view-model [class*="metadata"] [class*="metadata-row"] * { font-size: 12px !important; line-height: 18px !important; }`;
+    }
+    if (CONFIG.playerRadius) { // UNSURE: ytd-watch-flexy's fullscreen attribute
+      const r = CONFIG.playerRadius;
+      css += `
+      ytd-watch-flexy:not([fullscreen]) #ytd-player,
+      ytd-watch-flexy:not([fullscreen]) #movie_player:not(:fullscreen),
+      ytd-watch-flexy:not([fullscreen]) #movie_player:not(:fullscreen) video {
+        border-radius: ${r}px !important; overflow: hidden !important;
+      }`;
     }
     if (CONFIG.hideSubtitles)
       css += `

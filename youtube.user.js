@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.16.2
+// @version      1.16.3
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -1805,6 +1805,11 @@
       ytd-watch-flexy[theater]:not([fullscreen]) #full-bleed-container,
       ytd-watch-flexy[theater]:not([fullscreen]) #player-full-bleed-container {
         border-radius: ${r}px !important; overflow: hidden !important;
+      }
+      /* Theater mode pillarboxes the video inside the wide container, so the
+         rounded container alone leaves the video's own corners square. */
+      ytd-watch-flexy[theater]:not([fullscreen]) #movie_player:not(:fullscreen) video.html5-main-video {
+        border-radius: ${r}px !important;
       }`;
     }
     if (CONFIG.hideSubtitles)

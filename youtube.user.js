@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.16.6
+// @version      1.16.7
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -113,7 +113,7 @@
 
     // ---- Player ----
     // Rounded corners on the video player (px). 0 = YouTube's own square corners.
-    // Applies in default and theater mode; not in fullscreen.
+    // Normal mode only; not in theater mode or fullscreen.
     playerRadius: 12,
     hideSubtitles: true, // CC button + the captions themselves
     hideAirPlay: true,
@@ -184,7 +184,7 @@
     debug: false,
   };
 
-  const VERSION = "1.16.6"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.16.7"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1809,27 +1809,11 @@
       const r = CONFIG.playerRadius;
       css += `
       /* The box, not the <video>: a video that isn't exactly the box's shape
-         leaves black bars, and rounding the video alone showed them as a strip. */
-      ytd-watch-flexy:not([fullscreen]) #ytd-player,
-      ytd-watch-flexy:not([fullscreen]) #movie_player:not(:fullscreen),
-      /* Theater mode: the player sits in a full-width black container, so
-         round that container (otherwise its square black edges hide the curve). */
-      ytd-watch-flexy[theater]:not([fullscreen]) #full-bleed-container,
-      ytd-watch-flexy[theater]:not([fullscreen]) #player-full-bleed-container {
+         leaves black bars, and rounding the video alone showed them as a strip.
+         Normal mode only: not in theater mode or fullscreen. */
+      ytd-watch-flexy:not([fullscreen]):not([theater]) #ytd-player,
+      ytd-watch-flexy:not([fullscreen]):not([theater]) #movie_player:not(:fullscreen) {
         border-radius: ${r}px !important; overflow: hidden !important;
-        -webkit-mask-image: -webkit-radial-gradient(white, black) !important;
-      }
-      /* Theater mode pillarboxes the video inside the wide container, so the
-         rounded container alone leaves the video's own corners square. */
-      /* Safari hands <video> to a hardware layer that ignores border-radius
-         and clip-path; a (no-op) mask forces it to draw the video through
-         the rounded clip. */
-      ytd-watch-flexy[theater]:not([fullscreen]) #movie_player:not(:fullscreen) video.html5-main-video,
-      ytd-watch-flexy[full-bleed-player]:not([fullscreen]) #movie_player:not(:fullscreen) video.html5-main-video {
-        border-radius: ${r}px !important;
-        clip-path: inset(0 round ${r}px) !important;
-        -webkit-mask-image: -webkit-radial-gradient(white, black) !important;
-        mask-image: radial-gradient(white, black) !important;
       }`;
     }
     if (CONFIG.hideSubtitles)

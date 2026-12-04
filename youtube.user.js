@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.16.5
+// @version      1.16.6
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -184,7 +184,7 @@
     debug: false,
   };
 
-  const VERSION = "1.16.5"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.16.6"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1133,7 +1133,7 @@
     if (document.getElementById("ytpod-style")) return;
     const style = document.createElement("style");
     style.id = "ytpod-style";
-    style.textContent = CSS + playerCss() + shortsCss() + gridCss() + guideCss() + shelfHoldCss(); // textContent on <style> is fine under Trusted Types
+    style.textContent = CSS + playerCss() + versionCss() + shortsCss() + gridCss() + guideCss() + shelfHoldCss(); // textContent on <style> is fine under Trusted Types
     (document.head || document.documentElement).appendChild(style);
   }
 
@@ -1743,6 +1743,18 @@
    * 12. PLAYER
    * ==================================================================== */
 
+  // Script version under the YouTube logo in the top bar, on every page.
+  function versionCss() {
+    return `
+      #masthead ytd-topbar-logo-renderer a#logo { position: relative !important; }
+      #masthead ytd-topbar-logo-renderer a#logo::after {
+        content: "v${VERSION}";
+        position: absolute; left: 16px; top: 39px;
+        font: 500 10px/12px Roboto, Arial, sans-serif; color: #aaa;
+        pointer-events: none; white-space: nowrap;
+      }`;
+  }
+
   function playerCss() {
     let css = `
       /* Settings menu items we filtered out (see filterSettingsMenus). */
@@ -1805,15 +1817,19 @@
       ytd-watch-flexy[theater]:not([fullscreen]) #full-bleed-container,
       ytd-watch-flexy[theater]:not([fullscreen]) #player-full-bleed-container {
         border-radius: ${r}px !important; overflow: hidden !important;
+        -webkit-mask-image: -webkit-radial-gradient(white, black) !important;
       }
       /* Theater mode pillarboxes the video inside the wide container, so the
          rounded container alone leaves the video's own corners square. */
-      /* clip-path, not just border-radius: Safari draws <video> on its own
-         layer and often ignores border-radius on it. */
+      /* Safari hands <video> to a hardware layer that ignores border-radius
+         and clip-path; a (no-op) mask forces it to draw the video through
+         the rounded clip. */
       ytd-watch-flexy[theater]:not([fullscreen]) #movie_player:not(:fullscreen) video.html5-main-video,
       ytd-watch-flexy[full-bleed-player]:not([fullscreen]) #movie_player:not(:fullscreen) video.html5-main-video {
         border-radius: ${r}px !important;
         clip-path: inset(0 round ${r}px) !important;
+        -webkit-mask-image: -webkit-radial-gradient(white, black) !important;
+        mask-image: radial-gradient(white, black) !important;
       }`;
     }
     if (CONFIG.hideSubtitles)

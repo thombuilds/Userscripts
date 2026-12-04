@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.16.0
+// @version      1.16.1
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -1796,9 +1796,10 @@
     if (CONFIG.playerRadius) { // UNSURE: ytd-watch-flexy's fullscreen attribute
       const r = CONFIG.playerRadius;
       css += `
+      /* The box, not the <video>: a video that isn't exactly the box's shape
+         leaves black bars, and rounding the video alone showed them as a strip. */
       ytd-watch-flexy:not([fullscreen]) #ytd-player,
-      ytd-watch-flexy:not([fullscreen]) #movie_player:not(:fullscreen),
-      ytd-watch-flexy:not([fullscreen]) #movie_player:not(:fullscreen) video {
+      ytd-watch-flexy:not([fullscreen]) #movie_player:not(:fullscreen) {
         border-radius: ${r}px !important; overflow: hidden !important;
       }`;
     }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.16.1
+// @version      1.16.2
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -113,7 +113,7 @@
 
     // ---- Player ----
     // Rounded corners on the video player (px). 0 = YouTube's own square corners.
-    // Not applied in fullscreen.
+    // Applies in default and theater mode; not in fullscreen.
     playerRadius: 12,
     hideSubtitles: true, // CC button + the captions themselves
     hideAirPlay: true,
@@ -1799,7 +1799,11 @@
       /* The box, not the <video>: a video that isn't exactly the box's shape
          leaves black bars, and rounding the video alone showed them as a strip. */
       ytd-watch-flexy:not([fullscreen]) #ytd-player,
-      ytd-watch-flexy:not([fullscreen]) #movie_player:not(:fullscreen) {
+      ytd-watch-flexy:not([fullscreen]) #movie_player:not(:fullscreen),
+      /* Theater mode: the player sits in a full-width black container, so
+         round that container (otherwise its square black edges hide the curve). */
+      ytd-watch-flexy[theater]:not([fullscreen]) #full-bleed-container,
+      ytd-watch-flexy[theater]:not([fullscreen]) #player-full-bleed-container {
         border-radius: ${r}px !important; overflow: hidden !important;
       }`;
     }

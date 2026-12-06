@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
-// @version      1.17.9
+// @version      1.17.10
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -188,7 +188,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.9"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.10"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1081,6 +1081,7 @@
     .ytLockupMetadataViewModelVertical.ytLockupMetadataViewModelHasMenuButton > .ytLockupMetadataViewModelTextContainer { padding-right: 40px; }
     .ytpod-wl-pad-corner > [class*="TextContainer"], .ytpod-wl-pad-corner > [class*="text-container"],
     .ytLockupMetadataViewModelHorizontal > .ytLockupMetadataViewModelTextContainer { padding-right: 28px; }
+    .ytLockupMetadataViewModelHorizontal.ytpod-wl-pad-beside > .ytLockupMetadataViewModelTextContainer { padding-right: 72px; }
     /* The icon is drawn with CSS, not SVG: in Safari something kept smearing
        the SVG clock a moment after it appeared. Ring + two hands; a check when saved. */
     .ytpod-wl-icon {
@@ -2693,15 +2694,21 @@
       // The new lockup pins the menu to the top-right with position: absolute
       // over a full-width title, so pin ours just left of it and make the
       // title leave room for both.
-      // In the compact list beside the player the menu only shows on hover,
-      // lower down, so ours takes the top-right corner itself.
-      // (Lockup menus are known to be absolute: skip getComputedStyle, which
-      // forces a layout per tile.)
-      if (/ockupMetadataViewModelMenuButton|lockup-metadata-view-model__menu-button/.test(menu.className)
-        || getComputedStyle(menu).position === "absolute") {
-        const compact = /ShowMenuButtonOnHover|Horizontal/.test(menu.className + " " + menu.parentElement.className);
-        btn.classList.add(compact ? "ytpod-wl-corner" : "ytpod-wl-abs");
-        menu.parentElement.classList.add("ytpod-wl-pad", compact ? "ytpod-wl-pad-corner" : "ytpod-wl-pad-beside");
+      // Where the menu sits differs per page: top-right in grids and the
+      // History list, but vertically centered (and hover-only) in the list
+      // beside the player. Read its spot and go just left of it; if it isn't
+      // at the top, take the top-right corner instead.
+      const cs = getComputedStyle(menu);
+      if (cs.position === "absolute") {
+        const top = parseFloat(cs.top) || 0;
+        const corner = top > 16;
+        if (corner) btn.classList.add("ytpod-wl-corner");
+        else {
+          btn.classList.add("ytpod-wl-abs");
+          btn.style.top = `${top + 2}px`;
+          btn.style.right = `${(parseFloat(cs.right) || 0) + (menu.offsetWidth || 40)}px`;
+        }
+        menu.parentElement.classList.add("ytpod-wl-pad", corner ? "ytpod-wl-pad-corner" : "ytpod-wl-pad-beside");
       }
       menu.parentNode.insertBefore(btn, menu);
       added = true;

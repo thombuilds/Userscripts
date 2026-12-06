@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
-// @version      1.17.8
+// @version      1.17.9
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -188,7 +188,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.8"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.9"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1081,9 +1081,21 @@
     .ytLockupMetadataViewModelVertical.ytLockupMetadataViewModelHasMenuButton > .ytLockupMetadataViewModelTextContainer { padding-right: 40px; }
     .ytpod-wl-pad-corner > [class*="TextContainer"], .ytpod-wl-pad-corner > [class*="text-container"],
     .ytLockupMetadataViewModelHorizontal > .ytLockupMetadataViewModelTextContainer { padding-right: 28px; }
-    .ytpod-wl svg { width: 22px; height: 22px; pointer-events: none; }
-    /* YouTube's button styles put a stroke on icon paths, which smears the clock */
-    .ytpod-wl svg, .ytpod-wl svg path { fill: currentColor !important; stroke: none !important; }
+    /* The icon is drawn with CSS, not SVG: in Safari something kept smearing
+       the SVG clock a moment after it appeared. Ring + two hands; a check when saved. */
+    .ytpod-wl-icon {
+      position: relative; display: block; flex: none; width: 20px; height: 20px; box-sizing: border-box;
+      border: 2px solid currentColor; border-radius: 50%; pointer-events: none;
+    }
+    .ytpod-wl-icon::before, .ytpod-wl-icon::after { content: ""; position: absolute; background: currentColor; border-radius: 1px; }
+    .ytpod-wl-icon::before { left: 7px; top: 3px; width: 2px; height: 6px; }  /* minute hand, up */
+    .ytpod-wl-icon::after { left: 7px; top: 7px; width: 5px; height: 2px; }   /* hour hand, right */
+    .ytpod-wl-on .ytpod-wl-icon { border-color: transparent; }
+    .ytpod-wl-on .ytpod-wl-icon::before { display: none; }
+    .ytpod-wl-on .ytpod-wl-icon::after {
+      left: 5px; top: 0; width: 6px; height: 12px; background: none; border-radius: 0;
+      border: solid currentColor; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg);
+    }
     .ytpod-wl:hover { background: var(--yt-spec-10-percent-layer, rgba(128,128,128,.2)); }
     .ytpod-wl.ytpod-wl-on, html[dark] .ytpod-wl.ytpod-wl-on { color: #3ea6ff; }
     .ytpod-wl.ytpod-wl-busy { opacity: .5; cursor: progress; }
@@ -2541,11 +2553,6 @@
    *    tile / menu selectors in WL_TILES and WL_MENUS.
    * ==================================================================== */
 
-  // Outlined clock (Material "schedule"), like YouTube's own icons; the filled
-  // one reads as a white blob at this size.
-  const WL_CLOCK_PATH =
-    "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z";
-  const WL_CHECK_PATH = "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
   const wl = { ids: new Set(), loadedAt: 0, loading: null, busy: new Set() };
   const wlRefreshMs = 2 * 60 * 1000;
 
@@ -2588,8 +2595,7 @@
   }
 
   function setWlIcon(btn, on) {
-    const icon = svgIcon(on ? WL_CHECK_PATH : WL_CLOCK_PATH);
-    btn.replaceChildren(icon);
+    if (!btn.firstChild) btn.append(h("span", { class: "ytpod-wl-icon" }));
     btn.classList.toggle("ytpod-wl-on", on);
     const label = on ? "Remove from Watch later" : "Add to Watch later";
     btn.title = label;

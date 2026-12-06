@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
-// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); compact Home grid.
-// @version      1.16.7
+// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button on thumbnails; compact Home grid.
+// @version      1.17.0
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -26,6 +26,7 @@
  *  11. NAVIGATION          – #podcasts hash, back/forward, YouTube SPA events
  *  12. PLAYER              – hide subtitles/AirPlay, force highest quality, trim the settings menu, PiP button
  *  12b. SPONSORBLOCK      – skip sponsor segments (SponsorBlock API), "u" to undo a skip
+ *  12c. WATCH LATER       – add/remove Watch later button on every video thumbnail
  *  13. SHORTS              – hide Shorts everywhere, open /shorts/ links in the normal player
  *  14. GRID LAYOUT         – 5 tiles per row on every YouTube video grid, same as the Podcasts page
  *  15. BOOT                – start-up + one throttled MutationObserver
@@ -146,6 +147,9 @@
     sponsorBlockCategories: ["sponsor", "selfpromo", "interaction"],
     sponsorBlockUndoKey: "u",
     sponsorBlockAllowChannels: [],
+    // A clock button on every video thumbnail (shown on hover, and always when
+    // the video is already in Watch later): click to add / remove it.
+    watchLaterButton: true,
 
     // ---- Shorts ----
     // Hide Shorts everywhere (sidebar, shelves, tiles, tabs, chips) and turn
@@ -184,7 +188,7 @@
     debug: false,
   };
 
-  const VERSION = "1.16.7"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.0"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -835,10 +839,15 @@
     return data;
   }
 
-  /** POST /youtubei/v1/browse with a continuation token → next page JSON. UNSURE: headers. */
-  async function fetchContinuation(token) {
+  /** POST /youtubei/v1/browse with a continuation token → next page JSON. */
+  function fetchContinuation(token) {
+    return innertubePost("browse", { continuation: token });
+  }
+
+  /** POST /youtubei/v1/<endpoint> as the signed-in user → response JSON. UNSURE: headers. */
+  async function innertubePost(endpoint, body) {
     const context = cfg("INNERTUBE_CONTEXT");
-    if (!context) throw new Error("Missing INNERTUBE_CONTEXT, can't load more");
+    if (!context) throw new Error("Missing INNERTUBE_CONTEXT");
     const headers = {
       "Content-Type": "application/json",
       "X-Youtube-Client-Name": String(cfg("INNERTUBE_CONTEXT_CLIENT_NAME") ?? 1),
@@ -853,14 +862,14 @@
     const auth = await authHeader();
     if (auth) headers.Authorization = auth;
     const key = cfg("INNERTUBE_API_KEY");
-    const url = `/youtubei/v1/browse?prettyPrint=false${key ? "&key=" + encodeURIComponent(key) : ""}`;
+    const url = `/youtubei/v1/${endpoint}?prettyPrint=false${key ? "&key=" + encodeURIComponent(key) : ""}`;
     const res = await fetch(url, {
       method: "POST",
       credentials: "include",
       headers,
-      body: JSON.stringify({ context, continuation: token }),
+      body: JSON.stringify({ context, ...body }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} loading more`);
+    if (!res.ok) throw new Error(`HTTP ${res.status} from ${endpoint}`);
     return res.json();
   }
 
@@ -1052,6 +1061,21 @@
       border-radius: 12px; background: var(--ytpod-chip);
     }
     .ytpod-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    /* ---- Watch later button on thumbnails ---- */
+    .ytpod-wl-host { position: relative !important; }
+    .ytpod-wl {
+      position: absolute; top: 6px; right: 6px; z-index: 50;
+      width: 32px; height: 32px; padding: 4px; box-sizing: border-box;
+      display: flex; align-items: center; justify-content: center;
+      border: none; border-radius: 8px; cursor: pointer;
+      background: rgba(0,0,0,.7); color: #fff; opacity: 0; transition: opacity .15s;
+    }
+    .ytpod-wl svg { width: 22px; height: 22px; fill: currentColor; pointer-events: none; }
+    .ytpod-wl-host:hover .ytpod-wl, .ytpod-wl:focus-visible, .ytpod-wl.ytpod-wl-on { opacity: 1; }
+    .ytpod-wl:hover { background: rgba(0,0,0,.9); }
+    .ytpod-wl.ytpod-wl-on { color: #3ea6ff; }
+    .ytpod-wl.ytpod-wl-busy { opacity: .5 !important; cursor: progress; }
     .ytpod-dur {
       position: absolute; right: 8px; bottom: 8px; padding: 1px 4px; border-radius: 4px;
       background: rgba(0,0,0,.8); color: #fff; font: 500 12px/18px Roboto, Arial, sans-serif;
@@ -2496,6 +2520,134 @@
   }, true);
 
   /* ======================================================================
+   * 12c. WATCH LATER
+   *    A clock button on each video thumbnail toggles the video in your Watch
+   *    later playlist (innertube browse/edit_playlist, same call YouTube's
+   *    "Save to Watch later" menu item makes). To know which videos are
+   *    already in it, the WL playlist is fetched once and re-fetched when
+   *    older than wlRefreshMs. UNSURE: edit_playlist action names; the
+   *    thumbnail selectors below (any link to /watch?v= with an image in it).
+   * ==================================================================== */
+
+  const WL_CHECK_PATH = "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
+  const wl = { ids: new Set(), loadedAt: 0, loading: null, busy: new Set() };
+  const wlRefreshMs = 2 * 60 * 1000;
+
+  function wlCollectIds(data, ids) {
+    let token = null;
+    walk(data, (o) => {
+      if (o.playlistVideoRenderer?.videoId) { ids.add(o.playlistVideoRenderer.videoId); return true; }
+      if (o.lockupViewModel?.contentId && o.lockupViewModel.contentType !== "LOCKUP_CONTENT_TYPE_PLAYLIST") {
+        ids.add(o.lockupViewModel.contentId);
+      }
+      if (o.continuationCommand?.token) token = o.continuationCommand.token;
+      return false;
+    });
+    return token;
+  }
+
+  function wlLoad(force = false) {
+    if (wl.loading) return wl.loading;
+    if (!force && wl.loadedAt && Date.now() - wl.loadedAt < wlRefreshMs) return Promise.resolve();
+    wl.loading = (async () => {
+      const ids = new Set();
+      let token = wlCollectIds(await fetchInitialData("/playlist?list=WL"), ids);
+      for (let page = 0; token && page < 30; page++) token = wlCollectIds(await fetchContinuation(token), ids);
+      wl.ids = ids;
+      wl.loadedAt = Date.now();
+      syncWlButtons();
+    })()
+      .catch((err) => { wl.loadedAt = Date.now(); if (CONFIG.debug) console.warn("[YT Tweaks] Watch later list:", err); })
+      .finally(() => { wl.loading = null; });
+    return wl.loading;
+  }
+
+  function wlVideoId(a) {
+    try {
+      const u = new URL(a.getAttribute("href") || "", location.origin);
+      return u.pathname === "/watch" ? u.searchParams.get("v") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function setWlIcon(btn, on) {
+    const icon = svgIcon(on ? WL_CHECK_PATH : WL_ICON_PATH);
+    btn.replaceChildren(icon);
+    btn.classList.toggle("ytpod-wl-on", on);
+    const label = on ? "Remove from Watch later" : "Add to Watch later";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+  }
+
+  function syncWlButtons() {
+    for (const btn of document.querySelectorAll(".ytpod-wl")) {
+      const a = btn.parentElement;
+      const id = a && wlVideoId(a);
+      if (!id) { btn.remove(); continue; }
+      const on = wl.ids.has(id);
+      if (btn.dataset.id !== id || btn.classList.contains("ytpod-wl-on") !== on) {
+        btn.dataset.id = id;
+        setWlIcon(btn, on);
+      }
+      btn.classList.toggle("ytpod-wl-busy", wl.busy.has(id));
+    }
+  }
+
+  async function toggleWatchLater(id, { quiet = false } = {}) {
+    if (!id || wl.busy.has(id)) return;
+    const add = !wl.ids.has(id);
+    wl.busy.add(id);
+    syncWlButtons();
+    try {
+      const action = add
+        ? { action: "ACTION_ADD_VIDEO", addedVideoId: id }
+        : { action: "ACTION_REMOVE_VIDEO_BY_VIDEO_ID", removedVideoId: id };
+      const res = await innertubePost("browse/edit_playlist", { playlistId: "WL", actions: [action] });
+      if (res?.status && res.status !== "STATUS_SUCCEEDED") throw new Error(res.status);
+      if (add) wl.ids.add(id);
+      else wl.ids.delete(id);
+      if (!quiet) toast(add ? "Saved to Watch later" : "Removed from Watch later", () => toggleWatchLater(id, { quiet: true }));
+    } catch (err) {
+      console.warn("[YT Tweaks] Watch later:", err);
+      toast(`Couldn't ${add ? "save to" : "remove from"} Watch later (signed in?)`);
+    } finally {
+      wl.busy.delete(id);
+      syncWlButtons();
+    }
+  }
+
+  function wlButton() {
+    const btn = h("button", { class: "ytpod-wl", type: "button" });
+    // Inside a link: keep the click (and the press) from opening the video.
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    btn.addEventListener("mousedown", (e) => e.stopPropagation());
+    btn.addEventListener("click", (e) => {
+      stop(e);
+      toggleWatchLater(btn.dataset.id);
+    });
+    return btn;
+  }
+
+  function ensureWlButtons() {
+    if (!CONFIG.watchLaterButton) return;
+    let any = false;
+    for (const a of document.querySelectorAll('a[href*="/watch?v="]')) {
+      if (a.closest(".html5-video-player, #ytpod-toast")) continue;
+      if (!a.querySelector("img") || a.matches(".ytpod-title")) continue;
+      if (a.offsetWidth < 100) continue; // avatars, tiny chapter thumbs
+      any = true;
+      if (a.querySelector(":scope > .ytpod-wl")) continue;
+      a.classList.add("ytpod-wl-host");
+      a.append(wlButton());
+    }
+    if (any) {
+      syncWlButtons();
+      wlLoad();
+    }
+  }
+
+  /* ======================================================================
    * 13. SHORTS
    *    CSS hides anything that is or links to a Short (needs :has, Safari 15.4+).
    *    JS hides things only recognizable by their text ("Shorts" chips/tabs),
@@ -2789,6 +2941,7 @@
       ensureGuideEntries();
       watchPlayers();
       ensurePipButtons();
+      ensureWlButtons();
       filterSettingsMenus();
       watchGrids();
       hideShortsByText();

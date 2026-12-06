@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
-// @version      1.17.4
+// @version      1.17.5
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -188,7 +188,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.4"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.5"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1071,7 +1071,11 @@
     }
     html[dark] .ytpod-wl { color: #f1f1f1; }
     .ytpod-wl.ytpod-wl-abs { position: absolute; top: -4px; right: 30px; z-index: 1; }
-    .ytpod-wl-pad > [class*="TextContainer"], .ytpod-wl-pad > [class*="text-container"] { padding-right: 40px; box-sizing: border-box; }
+    .ytpod-wl.ytpod-wl-corner { position: absolute; top: -6px; right: -8px; z-index: 1; }
+    .ytpod-wl-pad { position: relative; }
+    .ytpod-wl-pad > [class*="TextContainer"], .ytpod-wl-pad > [class*="text-container"] { box-sizing: border-box; }
+    .ytpod-wl-pad-beside > [class*="TextContainer"], .ytpod-wl-pad-beside > [class*="text-container"] { padding-right: 40px; }
+    .ytpod-wl-pad-corner > [class*="TextContainer"], .ytpod-wl-pad-corner > [class*="text-container"] { padding-right: 28px; }
     .ytpod-wl svg { width: 22px; height: 22px; fill: currentColor; pointer-events: none; }
     .ytpod-wl:hover { background: var(--yt-spec-10-percent-layer, rgba(128,128,128,.2)); }
     .ytpod-wl.ytpod-wl-on, html[dark] .ytpod-wl.ytpod-wl-on { color: #3ea6ff; }
@@ -2669,9 +2673,12 @@
       // The new lockup pins the menu to the top-right with position: absolute
       // over a full-width title, so pin ours just left of it and make the
       // title leave room for both.
+      // In the compact list beside the player the menu only shows on hover,
+      // lower down, so ours takes the top-right corner itself.
       if (getComputedStyle(menu).position === "absolute") {
-        btn.classList.add("ytpod-wl-abs");
-        menu.parentElement.classList.add("ytpod-wl-pad");
+        const compact = /ShowMenuButtonOnHover|Horizontal/.test(menu.className + " " + menu.parentElement.className);
+        btn.classList.add(compact ? "ytpod-wl-corner" : "ytpod-wl-abs");
+        menu.parentElement.classList.add("ytpod-wl-pad", compact ? "ytpod-wl-pad-corner" : "ytpod-wl-pad-beside");
       }
       menu.parentNode.insertBefore(btn, menu);
     }

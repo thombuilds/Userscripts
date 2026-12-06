@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.12
+// @version      1.5.13
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -184,7 +184,7 @@
     // Keep the post page invisible while we leave it, so it never shows up
     // centered first. (Removed again if we end up staying.)
     const hide = document.createElement("style");
-    hide.textContent = "html, body { opacity: 0 !important; } body * { visibility: hidden !important; }";
+    hide.textContent = "body { opacity: 0 !important; } body * { visibility: hidden !important; }";
     (document.head || document.documentElement).appendChild(hide);
     const stay = () => hide.remove();
     setTimeout(() => { if (!redirecting) stay(); }, 4000); // safety net

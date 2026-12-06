@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
-// @version      1.17.5
+// @version      1.17.6
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -188,7 +188,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.5"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.6"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1072,10 +1072,15 @@
     html[dark] .ytpod-wl { color: #f1f1f1; }
     .ytpod-wl.ytpod-wl-abs { position: absolute; top: -4px; right: 30px; z-index: 1; }
     .ytpod-wl.ytpod-wl-corner { position: absolute; top: -6px; right: -8px; z-index: 1; }
-    .ytpod-wl-pad { position: relative; }
-    .ytpod-wl-pad > [class*="TextContainer"], .ytpod-wl-pad > [class*="text-container"] { box-sizing: border-box; }
-    .ytpod-wl-pad-beside > [class*="TextContainer"], .ytpod-wl-pad-beside > [class*="text-container"] { padding-right: 40px; }
-    .ytpod-wl-pad-corner > [class*="TextContainer"], .ytpod-wl-pad-corner > [class*="text-container"] { padding-right: 28px; }
+    /* Room for the button is reserved up front on YouTube's own classes, so
+       titles don't re-wrap (and the page jump) when the button is added. */
+    .ytpod-wl-pad, yt-lockup-metadata-view-model.ytLockupMetadataViewModelHorizontal { position: relative; }
+    .ytpod-wl-pad > [class*="TextContainer"], .ytpod-wl-pad > [class*="text-container"],
+    .ytLockupMetadataViewModelHost > .ytLockupMetadataViewModelTextContainer { box-sizing: border-box; }
+    .ytpod-wl-pad-beside > [class*="TextContainer"], .ytpod-wl-pad-beside > [class*="text-container"],
+    .ytLockupMetadataViewModelVertical.ytLockupMetadataViewModelHasMenuButton > .ytLockupMetadataViewModelTextContainer { padding-right: 40px; }
+    .ytpod-wl-pad-corner > [class*="TextContainer"], .ytpod-wl-pad-corner > [class*="text-container"],
+    .ytLockupMetadataViewModelHorizontal > .ytLockupMetadataViewModelTextContainer { padding-right: 28px; }
     .ytpod-wl svg { width: 22px; height: 22px; fill: currentColor; pointer-events: none; }
     .ytpod-wl:hover { background: var(--yt-spec-10-percent-layer, rgba(128,128,128,.2)); }
     .ytpod-wl.ytpod-wl-on, html[dark] .ytpod-wl.ytpod-wl-on { color: #3ea6ff; }
@@ -2647,9 +2652,11 @@
     "ytd-menu-renderer", "#menu",
   ];
 
-  function ensureWlButtons() {
+  /** full=false (every frame while the page changes): only sync when buttons were added. */
+  function ensureWlButtons(full = true) {
     if (!CONFIG.watchLaterButton) return;
     let any = false;
+    let added = false;
     for (const tile of document.querySelectorAll(WL_TILES)) {
       if (tile.parentElement?.closest(WL_TILES)) continue; // a renderer wrapping a lockup: use the inner one
       const a = tile.querySelector('a[href*="/watch?v="]');
@@ -2661,6 +2668,7 @@
         if (!actions) continue;
         tile.classList.add("ytpod-wl-host");
         actions.prepend(wlButton());
+        added = true;
         continue;
       }
       let menu = null;
@@ -2675,14 +2683,18 @@
       // title leave room for both.
       // In the compact list beside the player the menu only shows on hover,
       // lower down, so ours takes the top-right corner itself.
-      if (getComputedStyle(menu).position === "absolute") {
+      // (Lockup menus are known to be absolute: skip getComputedStyle, which
+      // forces a layout per tile.)
+      if (/ockupMetadataViewModelMenuButton|lockup-metadata-view-model__menu-button/.test(menu.className)
+        || getComputedStyle(menu).position === "absolute") {
         const compact = /ShowMenuButtonOnHover|Horizontal/.test(menu.className + " " + menu.parentElement.className);
         btn.classList.add(compact ? "ytpod-wl-corner" : "ytpod-wl-abs");
         menu.parentElement.classList.add("ytpod-wl-pad", compact ? "ytpod-wl-pad-corner" : "ytpod-wl-pad-beside");
       }
       menu.parentNode.insertBefore(btn, menu);
+      added = true;
     }
-    if (any) {
+    if (any && (full || added)) {
       syncWlButtons();
       wlLoad();
     }
@@ -3007,6 +3019,7 @@
     // place the entries on the next frame, not after the 500 ms tick, so they
     // appear together with YouTube's own.
     let guideRaf = 0;
+    let wlRaf = 0; // Watch later buttons arrive with the tiles, not 500 ms later
     new MutationObserver((muts) => {
       let tick = false;
       let guide = !document.getElementById("ytpod-guide-entry")?.isConnected;
@@ -3018,6 +3031,7 @@
       }
       if (tick) scheduleTick();
       if (tick && guide && !guideRaf) guideRaf = requestAnimationFrame(() => { guideRaf = 0; ensureGuideEntries(); });
+      if (tick && !wlRaf) wlRaf = requestAnimationFrame(() => { wlRaf = 0; ensureWlButtons(false); });
     }).observe(document.documentElement, { childList: true, subtree: true });
     setTimeout(() => document.documentElement.classList.add("ytpod-guide-ready"), 3000); // never keep the guide hidden for good
     scheduleTick(); // first pass right away, not only after the next DOM change

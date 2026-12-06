@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
-// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button on thumbnails; compact Home grid.
-// @version      1.17.1
+// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
+// @version      1.17.2
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -26,7 +26,7 @@
  *  11. NAVIGATION          – #podcasts hash, back/forward, YouTube SPA events
  *  12. PLAYER              – hide subtitles/AirPlay, force highest quality, trim the settings menu, PiP button
  *  12b. SPONSORBLOCK      – skip sponsor segments (SponsorBlock API), "u" to undo a skip
- *  12c. WATCH LATER       – add/remove Watch later button on every video thumbnail
+ *  12c. WATCH LATER       – add/remove Watch later button next to each video's three-dots menu
  *  13. SHORTS              – hide Shorts everywhere, open /shorts/ links in the normal player
  *  14. GRID LAYOUT         – 5 tiles per row on every YouTube video grid, same as the Podcasts page
  *  15. BOOT                – start-up + one throttled MutationObserver
@@ -147,8 +147,8 @@
     sponsorBlockCategories: ["sponsor", "selfpromo", "interaction"],
     sponsorBlockUndoKey: "u",
     sponsorBlockAllowChannels: [],
-    // A clock button on every video thumbnail (shown on hover, and always when
-    // the video is already in Watch later): click to add / remove it.
+    // A clock button next to each video's three-dots menu (shown on hover, and
+    // always when the video is already in Watch later): click to add / remove it.
     watchLaterButton: true,
 
     // ---- Shorts ----
@@ -188,7 +188,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.1"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.2"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1062,20 +1062,19 @@
     }
     .ytpod-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-    /* ---- Watch later button on thumbnails ---- */
-    .ytpod-wl-host { position: relative !important; }
+    /* ---- Watch later button next to the three-dots menu ---- */
     .ytpod-wl {
-      position: absolute; top: 6px; left: 6px; z-index: 2000; /* left: the hover preview's mute/CC buttons sit top-right */
-      width: 32px; height: 32px; padding: 4px; box-sizing: border-box;
+      flex: none; align-self: flex-start; width: 36px; height: 36px; padding: 6px; margin: 0; box-sizing: border-box;
       display: flex; align-items: center; justify-content: center;
-      border: none; border-radius: 8px; cursor: pointer;
-      background: rgba(0,0,0,.7); color: #fff; opacity: 0; transition: opacity .15s;
+      border: none; border-radius: 50%; cursor: pointer;
+      background: none; color: var(--yt-spec-text-primary, var(--ytpod-text)); opacity: 0; transition: opacity .15s;
     }
     .ytpod-wl svg { width: 22px; height: 22px; fill: currentColor; pointer-events: none; }
     .ytpod-wl-host:hover .ytpod-wl, .ytpod-wl:focus-visible, .ytpod-wl.ytpod-wl-on { opacity: 1; }
-    .ytpod-wl:hover { background: rgba(0,0,0,.9); }
+    .ytpod-wl:hover { background: var(--yt-spec-10-percent-layer, rgba(128,128,128,.2)); }
     .ytpod-wl.ytpod-wl-on { color: #3ea6ff; }
     .ytpod-wl.ytpod-wl-busy { opacity: .5 !important; cursor: progress; }
+    .ytpod-actions .ytpod-wl { width: 30px; height: 30px; padding: 4px; }
     .ytpod-dur {
       position: absolute; right: 8px; bottom: 8px; padding: 1px 4px; border-radius: 4px;
       background: rgba(0,0,0,.8); color: #fff; font: 500 12px/18px Roboto, Arial, sans-serif;
@@ -2521,12 +2520,12 @@
 
   /* ======================================================================
    * 12c. WATCH LATER
-   *    A clock button on each video thumbnail toggles the video in your Watch
+   *    A clock button next to each video's three-dots menu toggles the video in your Watch
    *    later playlist (innertube browse/edit_playlist, same call YouTube's
    *    "Save to Watch later" menu item makes). To know which videos are
    *    already in it, the WL playlist is fetched once and re-fetched when
    *    older than wlRefreshMs. UNSURE: edit_playlist action names; the
-   *    thumbnail selectors below (any link to /watch?v= with an image in it).
+   *    tile / menu selectors in WL_TILES and WL_MENUS.
    * ==================================================================== */
 
   const WL_CHECK_PATH = "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
@@ -2582,7 +2581,8 @@
 
   function syncWlButtons() {
     for (const btn of document.querySelectorAll(".ytpod-wl")) {
-      const a = btn.parentElement;
+      const tile = btn.closest(".ytpod-wl-host");
+      const a = tile?.querySelector('a[href*="/watch?v="]');
       const id = a && wlVideoId(a);
       if (!id) { btn.remove(); continue; }
       const on = wl.ids.has(id);
@@ -2629,17 +2629,40 @@
     return btn;
   }
 
+  // Video tiles (new lockup + older renderers + our Podcasts tiles) and, inside
+  // each, the three-dots menu our button goes in front of.
+  const WL_TILES = [
+    "yt-lockup-view-model", "ytd-rich-grid-media", "ytd-compact-video-renderer", "ytd-video-renderer",
+    "ytd-grid-video-renderer", "ytd-playlist-video-renderer", "ytd-playlist-panel-video-renderer", ".ytpod-tile",
+  ].join(", ");
+  const WL_MENUS = [
+    ".yt-lockup-metadata-view-model__menu-button", ".yt-lockup-metadata-view-model-wiz__menu-button",
+    '[class*="lockup-metadata"][class*="menu-button"]', "ytd-menu-renderer", "#menu",
+  ];
+
   function ensureWlButtons() {
     if (!CONFIG.watchLaterButton) return;
     let any = false;
-    for (const a of document.querySelectorAll('a[href*="/watch?v="]')) {
-      if (a.closest(".html5-video-player, #ytpod-toast")) continue;
-      if (!a.querySelector("img") || a.matches(".ytpod-title")) continue;
-      if (a.offsetWidth < 100) continue; // avatars, tiny chapter thumbs
+    for (const tile of document.querySelectorAll(WL_TILES)) {
+      if (tile.parentElement?.closest(WL_TILES)) continue; // a renderer wrapping a lockup: use the inner one
+      const a = tile.querySelector('a[href*="/watch?v="]');
+      if (!a || !wlVideoId(a)) continue;
       any = true;
-      if (a.querySelector(":scope > .ytpod-wl")) continue;
-      a.classList.add("ytpod-wl-host");
-      a.append(wlButton());
+      if (tile.querySelector(".ytpod-wl")) continue;
+      if (tile.matches(".ytpod-tile")) {
+        const actions = tile.querySelector(".ytpod-actions");
+        if (!actions) continue;
+        tile.classList.add("ytpod-wl-host");
+        actions.prepend(wlButton());
+        continue;
+      }
+      let menu = null;
+      for (const sel of WL_MENUS) if ((menu = tile.querySelector(sel))) break;
+      if (!menu?.parentNode) continue;
+      // ytd-menu-renderer sits inside #menu in the older layouts: go in front of #menu itself.
+      if (menu.matches("ytd-menu-renderer") && menu.parentElement?.id === "menu") menu = menu.parentElement;
+      tile.classList.add("ytpod-wl-host");
+      menu.parentNode.insertBefore(wlButton(), menu);
     }
     if (any) {
       syncWlButtons();

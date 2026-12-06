@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.10
+// @version      1.5.11
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -1090,7 +1090,7 @@
       transition: opacity 0.15s;
     }
     .thing:hover > .midcol .arrow,
-    .thing:hover .nw-vote .arrow { opacity: 0.7; }
+    .thing.link:hover > .midcol .arrow { opacity: 0.7; }
     .midcol .arrow:hover,
     .midcol .arrow.upmod,          /* you upvoted */
     .midcol .arrow.downmod         /* you downvoted */
@@ -1101,7 +1101,7 @@
 
     /* Vertical vote pill on the left ( ▲ / score / ▼ ). It's Reddit's own
        vote column (.midcol), just restyled, so voting is untouched. */
-    .thing.link .midcol.nw-vote {
+    .thing.link > .midcol {
       display: flex !important;
       flex-direction: column !important;
       align-items: center;
@@ -1117,7 +1117,7 @@
       background: var(--nw-fill);
       order: 0;
     }
-    .nw-vote .arrow {
+    .thing.link > .midcol .arrow {
       display: inline-block !important;
       width: auto !important;
       height: auto !important;
@@ -1128,12 +1128,12 @@
       color: var(--nw-text-muted);
       cursor: pointer;
     }
-    .nw-vote .arrow.up::before,   .nw-vote .arrow.upmod::before   { content: "▲"; }
-    .nw-vote .arrow.down::before, .nw-vote .arrow.downmod::before { content: "▼"; }
-    .nw-vote .arrow.upmod   { color: var(--nw-upvote); }
-    .nw-vote .arrow.downmod { color: var(--nw-downvote); }
+    .thing.link > .midcol .arrow.up::before,   .thing.link > .midcol .arrow.upmod::before   { content: "▲"; }
+    .thing.link > .midcol .arrow.down::before, .thing.link > .midcol .arrow.downmod::before { content: "▼"; }
+    .thing.link > .midcol .arrow.upmod   { color: var(--nw-upvote); }
+    .thing.link > .midcol .arrow.downmod { color: var(--nw-downvote); }
     /* Show the score that matches your vote, read from the arrows' state. */
-    .nw-vote .score {
+    .thing.link > .midcol .score {
       display: none !important;
       width: auto !important;
       margin: 0 !important;
@@ -1143,11 +1143,11 @@
       line-height: 1;
       color: var(--nw-text) !important;
     }
-    .nw-vote:not(:has(.arrow.upmod)):not(:has(.arrow.downmod)) .score.unvoted,
-    .nw-vote:has(.arrow.upmod) .score.likes,
-    .nw-vote:has(.arrow.downmod) .score.dislikes { display: inline !important; }
-    .nw-vote:has(.arrow.upmod) .score.likes        { color: var(--nw-upvote) !important; }
-    .nw-vote:has(.arrow.downmod) .score.dislikes   { color: var(--nw-downvote) !important; }
+    .thing.link > .midcol:not(:has(.arrow.upmod)):not(:has(.arrow.downmod)) .score.unvoted,
+    .thing.link > .midcol:has(.arrow.upmod) .score.likes,
+    .thing.link > .midcol:has(.arrow.downmod) .score.dislikes { display: inline !important; }
+    .thing.link > .midcol:has(.arrow.upmod) .score.likes        { color: var(--nw-upvote) !important; }
+    .thing.link > .midcol:has(.arrow.downmod) .score.dislikes   { color: var(--nw-downvote) !important; }
 
     /* ---------- 2.8 Text, quotes, code (posts & comments) ------------ */
     .md {

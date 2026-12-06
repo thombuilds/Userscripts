@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.15
+// @version      1.5.16
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -280,7 +280,7 @@
       --nw-depth-6: #af52de;  /* purple */
 
       --nw-feed-width:  720px;   /* feed width when split view is off */
-      --nw-list-width:  440px;   /* left posts column in split view */
+      --nw-list-width:  520px;   /* left posts column in split view */
       --nw-pane-width:  860px;   /* max content width inside the right pane */
       --nw-radius:      16px;
       --nw-thumb-size:  64px;

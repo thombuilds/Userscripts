@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.14
+// @version      1.5.15
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -437,11 +437,11 @@
       box-sizing: border-box;
       padding: 8px 12px 0 !important;
       display: grid !important;
-      grid-template-columns: auto minmax(0, max-content) auto minmax(0, 1fr) auto;
+      grid-template-columns: auto minmax(0, max-content) auto auto minmax(0, 1fr) auto;
       grid-template-areas:
-        "home name   star   .      user"
-        "home search search search search"
-        ".    tabs   tabs   tabs   tabs";
+        "home name   star   join   .      user"
+        "home search search search search search"
+        ".    tabs   tabs   tabs   tabs   tabs";
       align-items: center;
       gap: 8px 10px;
     }
@@ -449,6 +449,7 @@
     #header-bottom-left > .nw-home        { grid-area: home; }
     #header-bottom-left > .pagename       { grid-area: name; min-width: 0; }
     #header-bottom-left > .nw-fav-toggle  { grid-area: star; }
+    #header-bottom-left > .nw-join        { grid-area: join; }
     #header-bottom-left > .nw-user        { grid-area: user; justify-self: end; }
     #header-bottom-left > .nw-search      { grid-area: search; justify-self: stretch; }
     #header-bottom-left > .tabmenu        { grid-area: tabs; justify-self: start; max-width: 100%; box-sizing: border-box; }
@@ -539,6 +540,33 @@
       --nw-icon: ${ICONS.star};
     }
     .nw-fav-toggle.nw-on { --nw-icon: ${ICONS.starred}; color: var(--nw-accent) !important; }
+
+    /* Join / Leave: Reddit's own subscribe toggle, moved here from the hidden
+       sidebar (JS 3h). Reddit shows only the option marked .active. */
+    #header .nw-join { display: inline-flex !important; margin: 0 !important; float: none !important; }
+    #header .nw-join .option { display: none !important; }
+    #header .nw-join .option.active {
+      display: inline-flex !important;
+      align-items: center;
+      height: 30px;
+      box-sizing: border-box;
+      margin: 0 !important;
+      padding: 0 14px !important;
+      border: none !important;
+      border-radius: 999px !important;
+      background: var(--nw-accent) !important;
+      color: #fff !important;
+      font: 600 13px/1 var(--nw-font) !important;
+      text-transform: capitalize !important;
+      text-decoration: none !important;
+      box-shadow: none !important;
+    }
+    #header .nw-join .option.active.remove {        /* already joined: "Leave" */
+      background: var(--nw-fill) !important;
+      color: var(--nw-text-muted) !important;
+    }
+    #header .nw-join .option.active:hover { filter: brightness(1.1); }
+    #header .nw-join .option.active.remove:hover { color: var(--nw-text) !important; filter: none; }
 
     /* Search box under the subreddit name (JS 3h). Searches the current
        subreddit when there is one. "/" focuses it. */
@@ -2620,9 +2648,20 @@
     setupSearch(headerLeft, sub);
     setupUserBar(headerLeft);
 
+    // Join / Leave: Reddit's own subscribe button lives in the sidebar, which
+    // we hide. Move the real element (not a copy) next to the ☆, so Reddit's
+    // click handling keeps working exactly as before.
+    const join = sub && document.querySelector(".side .titlebox .subscribe-button, .side .subscribe-button");
+    if (join) {
+      join.classList.add("nw-join");
+      const anchor = headerLeft.querySelector(":scope > .nw-fav-toggle") || pagename;
+      if (anchor) anchor.after(join);
+      else headerLeft.appendChild(join);
+    }
+
     // Everything else Reddit keeps in this row (its logo link, spacers) is
     // already hidden or empty, but would still take a grid cell: drop it.
-    const keep = ".nw-home, .pagename, .nw-fav-toggle, .tabmenu, .nw-search, .nw-user";
+    const keep = ".nw-home, .pagename, .nw-fav-toggle, .nw-join, .tabmenu, .nw-search, .nw-user";
     [...headerLeft.children].forEach((el) => {
       if (!el.matches(keep)) el.classList.add("nw-gone");
     });

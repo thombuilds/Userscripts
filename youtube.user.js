@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
-// @version      1.17.7
+// @version      1.17.8
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -188,7 +188,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.7"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.8"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1081,7 +1081,9 @@
     .ytLockupMetadataViewModelVertical.ytLockupMetadataViewModelHasMenuButton > .ytLockupMetadataViewModelTextContainer { padding-right: 40px; }
     .ytpod-wl-pad-corner > [class*="TextContainer"], .ytpod-wl-pad-corner > [class*="text-container"],
     .ytLockupMetadataViewModelHorizontal > .ytLockupMetadataViewModelTextContainer { padding-right: 28px; }
-    .ytpod-wl svg { width: 22px; height: 22px; fill: currentColor; pointer-events: none; }
+    .ytpod-wl svg { width: 22px; height: 22px; pointer-events: none; }
+    /* YouTube's button styles put a stroke on icon paths, which smears the clock */
+    .ytpod-wl svg, .ytpod-wl svg path { fill: currentColor !important; stroke: none !important; }
     .ytpod-wl:hover { background: var(--yt-spec-10-percent-layer, rgba(128,128,128,.2)); }
     .ytpod-wl.ytpod-wl-on, html[dark] .ytpod-wl.ytpod-wl-on { color: #3ea6ff; }
     .ytpod-wl.ytpod-wl-busy { opacity: .5; cursor: progress; }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
-// @version      1.17.2
+// @version      1.17.3
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -147,8 +147,8 @@
     sponsorBlockCategories: ["sponsor", "selfpromo", "interaction"],
     sponsorBlockUndoKey: "u",
     sponsorBlockAllowChannels: [],
-    // A clock button next to each video's three-dots menu (shown on hover, and
-    // always when the video is already in Watch later): click to add / remove it.
+    // A clock button next to each video's three-dots menu (a blue check when the
+    // video is already in Watch later): click to add / remove it.
     watchLaterButton: true,
 
     // ---- Shorts ----
@@ -188,7 +188,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.2"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.3"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1067,13 +1067,14 @@
       flex: none; align-self: flex-start; width: 36px; height: 36px; padding: 6px; margin: 0; box-sizing: border-box;
       display: flex; align-items: center; justify-content: center;
       border: none; border-radius: 50%; cursor: pointer;
-      background: none; color: var(--yt-spec-text-primary, var(--ytpod-text)); opacity: 0; transition: opacity .15s;
+      background: none; color: var(--yt-spec-text-primary, var(--ytpod-text));
     }
+    .ytpod-wl.ytpod-wl-abs { position: absolute; top: -4px; right: 30px; z-index: 1; }
+    .ytpod-wl-pad > [class*="TextContainer"], .ytpod-wl-pad > [class*="text-container"] { padding-right: 40px; box-sizing: border-box; }
     .ytpod-wl svg { width: 22px; height: 22px; fill: currentColor; pointer-events: none; }
-    .ytpod-wl-host:hover .ytpod-wl, .ytpod-wl:focus-visible, .ytpod-wl.ytpod-wl-on { opacity: 1; }
     .ytpod-wl:hover { background: var(--yt-spec-10-percent-layer, rgba(128,128,128,.2)); }
     .ytpod-wl.ytpod-wl-on { color: #3ea6ff; }
-    .ytpod-wl.ytpod-wl-busy { opacity: .5 !important; cursor: progress; }
+    .ytpod-wl.ytpod-wl-busy { opacity: .5; cursor: progress; }
     .ytpod-actions .ytpod-wl { width: 30px; height: 30px; padding: 4px; }
     .ytpod-dur {
       position: absolute; right: 8px; bottom: 8px; padding: 1px 4px; border-radius: 4px;
@@ -2636,8 +2637,9 @@
     "ytd-grid-video-renderer", "ytd-playlist-video-renderer", "ytd-playlist-panel-video-renderer", ".ytpod-tile",
   ].join(", ");
   const WL_MENUS = [
-    ".yt-lockup-metadata-view-model__menu-button", ".yt-lockup-metadata-view-model-wiz__menu-button",
-    '[class*="lockup-metadata"][class*="menu-button"]', "ytd-menu-renderer", "#menu",
+    ".ytLockupMetadataViewModelMenuButton", ".yt-lockup-metadata-view-model__menu-button", ".yt-lockup-metadata-view-model-wiz__menu-button",
+    '[class*="lockup-metadata"][class*="menu-button"]', '[class*="LockupMetadataViewModelMenuButton"]',
+    "ytd-menu-renderer", "#menu",
   ];
 
   function ensureWlButtons() {
@@ -2662,7 +2664,15 @@
       // ytd-menu-renderer sits inside #menu in the older layouts: go in front of #menu itself.
       if (menu.matches("ytd-menu-renderer") && menu.parentElement?.id === "menu") menu = menu.parentElement;
       tile.classList.add("ytpod-wl-host");
-      menu.parentNode.insertBefore(wlButton(), menu);
+      const btn = wlButton();
+      // The new lockup pins the menu to the top-right with position: absolute
+      // over a full-width title, so pin ours just left of it and make the
+      // title leave room for both.
+      if (getComputedStyle(menu).position === "absolute") {
+        btn.classList.add("ytpod-wl-abs");
+        menu.parentElement.classList.add("ytpod-wl-pad");
+      }
+      menu.parentNode.insertBefore(btn, menu);
     }
     if (any) {
       syncWlButtons();

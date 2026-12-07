@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.16
+// @version      1.5.17
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -87,9 +87,9 @@
     //     Sidebar edits you didn't copy in here are dropped at that point.
     favorites: [
       "apple", "AppleWatch", "AskReddit", "Boxing", "formula1", "ios",
-      "ipad", "iphone", "LivestreamFail", "malelivingspace", "playstation",
-      "PS5", "ufc", "worldnews", "2007scape", "IdleObeliskMiner",
-      "naturalbodybuilding", "6nuliai",
+      "mac", "MacOS", "ipad", "iphone", "LivestreamFail", "malelivingspace",
+      "playstation", "PS5", "ufc", "worldnews", "2007scape",
+      "IdleObeliskMiner", "naturalbodybuilding", "6nuliai", "vibecoding",
     ],
     // Below this window width the favorites sidebar is hidden (so it never
     // covers the feed).

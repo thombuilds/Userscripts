@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
-// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture and Transcript buttons, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
-// @version      1.17.12
+// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
+// @version      1.17.13
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -24,7 +24,7 @@
  *   9. SIDEBAR ENTRY       – Subscriptions / Podcasts / Watch later / History / Playlists in the left guide, Podcasts in the mini-guide
  *  10. PODCASTS PAGE       – the overlay page, sections, tiles, buttons, toast
  *  11. NAVIGATION          – #podcasts hash, back/forward, YouTube SPA events
- *  12. PLAYER              – hide subtitles/AirPlay, force highest quality, trim the settings menu, PiP + Transcript buttons
+ *  12. PLAYER              – hide subtitles/AirPlay, force highest quality, trim the settings menu, PiP button
  *  12b. SPONSORBLOCK      – skip sponsor segments (SponsorBlock API), "u" to undo a skip
  *  12c. WATCH LATER       – add/remove Watch later button next to each video's three-dots menu
  *  13. SHORTS              – hide Shorts everywhere, open /shorts/ links in the normal player
@@ -130,9 +130,6 @@
     // plus the "p" key as a shortcut (ignored while typing in a text field).
     pipButton: true,
     pipKey: "p",
-    // Transcript button in the player controls (watch page): opens YouTube's own
-    // transcript of the whole video in the right column; click again to close it.
-    transcriptButton: true,
     // Press this key on a video to set YouTube's sleep timer (via the gear menu); press again to turn it off.
     // Set sleepKey: "" to turn it off. sleepMinutes must be one of the menu's options.
     sleepKey: "s",
@@ -192,7 +189,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.12"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.13"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1818,12 +1815,6 @@
         vertical-align: top; padding: 0 !important;
       }
       .ytpod-pip-button svg { width: 24px; height: 24px; flex: none; }
-      /* Transcript button (see ensureTranscriptButton). */
-      .ytpod-transcript-button {
-        display: inline-flex !important; align-items: center; justify-content: center;
-        vertical-align: top; padding: 0 !important;
-      }
-      .ytpod-transcript-button svg { width: 24px; height: 24px; flex: none; }
       /* Sleep-timer hotkey clicks through the gear menu; keep that invisible. */
       html.ytpod-sleep-auto .ytp-settings-menu, html.ytpod-sleep-auto .ytp-popup { opacity: 0 !important; }
       .ytpod-player-toast {
@@ -2215,87 +2206,6 @@
     e.stopPropagation();
     togglePip(video);
   }, true);
-
-  /*
-   * Transcript button. Opens YouTube's own transcript panel (the one behind
-   * "Show transcript" in the description), which lists the whole video with
-   * timestamps; clicking a line jumps there. UNSURE: element names / target id.
-   */
-  const TRANSCRIPT_ID = "engagement-panel-searchable-transcript";
-  const TRANSCRIPT_ICON_PATH =
-    "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v12h16V6H4zm2 3h2v2H6V9zm4 0h8v2h-8V9zm-4 4h8v2H6v-2zm10 0h2v2h-2v-2z";
-
-  const transcriptPanel = () =>
-    document.querySelector(`ytd-engagement-panel-section-list-renderer[target-id="${TRANSCRIPT_ID}"]`);
-  const transcriptOpen = () =>
-    transcriptPanel()?.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED";
-
-  /** Ask YouTube to show / hide an engagement panel (works when we run in the page world). */
-  function setPanelVisibility(targetId, expanded) {
-    document.querySelector("ytd-app")?.dispatchEvent(new CustomEvent("yt-action", {
-      bubbles: true, composed: true,
-      detail: {
-        actionName: "yt-change-engagement-panel-visibility-action",
-        args: [{ changeEngagementPanelVisibilityAction: {
-          targetId, visibility: expanded ? "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED" : "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN",
-        } }],
-        optionalAction: false, returnValue: [],
-      },
-    }));
-  }
-
-  async function toggleTranscript(player) {
-    if (transcriptOpen()) {
-      const close = transcriptPanel().querySelector("#visibility-button button, #visibility-button yt-button-shape button");
-      if (close) close.click();
-      else setPanelVisibility(TRANSCRIPT_ID, false);
-      return;
-    }
-    // YouTube's own "Show transcript" button in the description (present even while it's collapsed).
-    const show = document.querySelector("ytd-video-description-transcript-section-renderer button");
-    if (show) show.click();
-    else if (transcriptPanel()) setPanelVisibility(TRANSCRIPT_ID, true);
-    else return playerToast(player, "No transcript for this video");
-    const panel = await waitForEl(() => (transcriptOpen() ? transcriptPanel() : null), 3000);
-    if (!panel) return playerToast(player, "No transcript for this video");
-    // The panel sits at the top of the right column; bring it into view.
-    const side = document.querySelector("ytd-watch-flexy #secondary");
-    if (side && side.scrollTop > 0) side.scrollTop = 0;
-    if (panel.getBoundingClientRect().top < 0 || panel.getBoundingClientRect().top > innerHeight)
-      panel.scrollIntoView({ block: "start", behavior: "smooth" });
-  }
-
-  function ensureTranscriptButton() {
-    if (!CONFIG.transcriptButton || !location.pathname.startsWith("/watch")) return;
-    const player = document.querySelector("#movie_player");
-    if (!player || player.querySelector(".ytpod-transcript-button")) return;
-    const fullscreen = player.querySelector(".ytp-fullscreen-button");
-    const before = player.querySelector(".ytpod-pip-button") || fullscreen;
-    const parent = before?.parentNode || player.querySelector(".ytp-right-controls");
-    if (!parent) return;
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", TRANSCRIPT_ICON_PATH);
-    path.setAttribute("fill", "#fff");
-    svg.append(path);
-    const button = h("button", {
-      class: "ytp-button ytpod-transcript-button",
-      title: "Transcript",
-      "aria-label": "Transcript",
-      onclick: (e) => {
-        e.stopPropagation();
-        toggleTranscript(player);
-      },
-    }, svg);
-    if (fullscreen) {
-      const cs = getComputedStyle(fullscreen);
-      if (parseFloat(cs.width) > 0) button.style.width = cs.width;
-      if (parseFloat(cs.height) > 0) button.style.height = cs.height;
-      button.style.margin = cs.margin;
-    }
-    parent.insertBefore(button, before && before.parentNode === parent ? before : null);
-  }
 
   /*
    * Sleep timer hotkey. YouTube has no API for it, so this clicks through the
@@ -3104,7 +3014,6 @@
       ensureGuideEntries();
       watchPlayers();
       ensurePipButtons();
-      ensureTranscriptButton();
       ensureWlButtons();
       filterSettingsMenus();
       watchGrids();

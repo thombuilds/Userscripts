@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.17.14
+// @version      1.17.17
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.14"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.17"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -3014,10 +3014,19 @@
    *    A row at the top of Home with the videos you stopped partway through,
    *    taken from the first page of /feed/history (most recent first; its
    *    tiles carry the red progress bar's percentage). Refetched each time
-   *    you come back to Home (at most once a minute). UNSURE: Home's
+   *    you come back to Home (at most once a minute). The last list is
+   *    saved, so the row draws straight away from it and only updates in
+   *    place. Home's videos stay hidden until the row is in (at most
+   *    cwHoldMs), so the grid never jumps down under it. UNSURE: Home's
    *    element names.
    * ==================================================================== */
-  const cw = { items: [], fetchedAt: 0, loading: false, el: null, grid: null, sig: "" };
+  const cwSaved = store.get("cw", null);
+  const cw = {
+    items: Array.isArray(cwSaved) ? cwSaved : [],
+    known: Array.isArray(cwSaved), // a list (saved or fetched) is there to draw
+    fetchedAt: 0, loading: false, el: null, grid: null, sig: "", holdSince: 0,
+  };
+  const cwHoldMs = 2500;
 
   async function loadContinueWatching() {
     if (!CONFIG.continueWatching || cw.loading || Date.now() - cw.fetchedAt < 60000) return;
@@ -3029,9 +3038,12 @@
         .filter((v) => !v.badges.some((b) => /^live$/i.test(b)))
         .slice(0, CONFIG.continueWatchingMax);
       cw.fetchedAt = Date.now();
+      cw.known = true;
+      store.set("cw", cw.items);
     } catch (e) {
       console.warn("[YT Tweaks] Continue watching:", e);
       cw.fetchedAt = Date.now() - 50000; // retry in ~10 s, not on every tick
+      cw.known = true; // don't keep Home hidden waiting for it
     } finally {
       cw.loading = false;
       ensureContinueWatching();
@@ -3056,19 +3068,15 @@
   /** Put (or keep) the row above Home's grid, with the current list. */
   function ensureContinueWatching() {
     if (!CONFIG.continueWatching) return;
-    const grid = document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) ytd-rich-grid-renderer');
+    if (location.pathname !== "/") return; // Home stays in the DOM while hidden: keep the row in it
+    const grid = document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer');
     const contents = grid?.querySelector(":scope > #contents");
-    if (location.pathname !== "/" || !contents) {
-      cw.el?.remove();
-      return;
-    }
+    if (!contents) return;
     if (!cw.fetchedAt) loadContinueWatching();
     if (!cw.el) {
       cw.grid = h("div", { class: "ytpod-grid" });
       cw.el = h("section", { id: "ytpod-cw" },
-        h("div", { class: "ytpod-cw-head" },
-          h("h2", {}, "Continue watching"),
-          h("a", { class: "ytpod-cw-all", href: "/feed/history" }, "History")),
+        h("div", { class: "ytpod-cw-head" }, h("h2", {}, "Continue watching")),
         cw.grid);
     }
     const sig = cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
@@ -3085,6 +3093,13 @@
     const mr = `calc(${cs.marginRight} + ${cs.paddingRight} + ${half}px)`;
     if (cw.el.style.marginLeft !== ml) cw.el.style.marginLeft = ml;
     if (cw.el.style.marginRight !== mr) cw.el.style.marginRight = mr;
+    // Let Home's videos show once the row is in with a list, or after cwHoldMs.
+    const root = document.documentElement;
+    if (!root.classList.contains("ytpod-cw-ready")) {
+      cw.holdSince ||= Date.now();
+      if (cw.known || Date.now() - cw.holdSince > cwHoldMs) root.classList.add("ytpod-cw-ready");
+      else setTimeout(scheduleTick, cwHoldMs + 100);
+    }
   }
 
   const cwCss = () => CONFIG.continueWatching ? `
@@ -3093,8 +3108,7 @@
       #ytpod-cw[hidden] { display: none; }
       #ytpod-cw .ytpod-cw-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 16px; }
       #ytpod-cw h2 { margin: 0; font: 700 20px/28px Roboto, Arial, sans-serif; color: var(--ytpod-text); }
-      #ytpod-cw .ytpod-cw-all { font: 500 14px/20px Roboto, Arial, sans-serif; color: var(--ytpod-blue); text-decoration: none; }
-      #ytpod-cw .ytpod-cw-all:hover { text-decoration: underline; }
+      html:not(.ytpod-cw-ready) ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents { visibility: hidden !important; }
       #ytpod-cw .ytpod-grid { grid-template-columns: repeat(${CONFIG.tilesPerRow}, minmax(0, 1fr)); }
       @media (max-width: ${CONFIG.tilesPerRow * (CONFIG.tileMinWidth + CONFIG.tileGapX) + 300}px) {
         #ytpod-cw .ytpod-grid { grid-template-columns: repeat(auto-fill, minmax(${CONFIG.tileMinWidth}px, 1fr)); }
@@ -3152,10 +3166,15 @@
       }
       if (tick) scheduleTick();
       if (tick && guide && !guideRaf) guideRaf = requestAnimationFrame(() => { guideRaf = 0; ensureGuideEntries(); });
-      if (tick && !wlRaf) wlRaf = requestAnimationFrame(() => { wlRaf = 0; ensureWlButtons(false); });
+      if (tick && !wlRaf) wlRaf = requestAnimationFrame(() => {
+        wlRaf = 0;
+        ensureWlButtons(false);
+        if (!cw.el?.isConnected) ensureContinueWatching(); // the row arrives with Home's grid, not 500 ms later
+      });
     }).observe(document.documentElement, { childList: true, subtree: true });
     setTimeout(() => document.documentElement.classList.add("ytpod-guide-ready"), 3000); // never keep the guide hidden for good
     scheduleTick(); // first pass right away, not only after the next DOM change
+    if (location.pathname === "/") loadContinueWatching(); // start fetching before Home's grid is there
     if (location.hash === HASH) {
       waitFor(() => document.querySelector("#page-manager"), 10000).then(() => openPodcasts({ push: false }));
     }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.17.17
+// @version      1.17.18
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.17"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.18"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -3036,6 +3036,7 @@
       cw.items = videos
         .filter((v) => v.progress >= CONFIG.continueWatchingMinPercent && v.progress <= CONFIG.continueWatchingMaxPercent)
         .filter((v) => !v.badges.some((b) => /^live$/i.test(b)))
+        .filter((v) => !store.get("cwHidden", []).includes(v.id))
         .slice(0, CONFIG.continueWatchingMax);
       cw.fetchedAt = Date.now();
       cw.known = true;
@@ -3050,19 +3051,103 @@
     }
   }
 
+  /**
+   * A tile that behaves like YouTube's: hover lifts the thumbnail, then a
+   * muted preview plays from where you stopped; Watch later button (added by
+   * ensureWlButtons into .ytpod-actions) and a three-dots menu.
+   */
   function cwTile(v) {
     const url = `/watch?v=${encodeURIComponent(v.id)}`;
     const progress = Math.min(100, v.progress || 0);
-    return h("div", { class: "ytpod-tile" },
-      h("a", { class: "ytpod-thumb ytpod-has-prog", href: url, onclick: (e) => onWatchClick(e, v) },
-        h("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", loading: "lazy" }),
-        v.durationText && h("span", { class: "ytpod-dur" }, v.durationText),
-        h("div", { class: "ytpod-prog" }, h("div", { style: { width: progress + "%" } }))),
-      h("div", { class: "ytpod-meta" },
-        h("a", { class: "ytpod-title", href: url, title: v.title, onclick: (e) => onWatchClick(e, v) }, v.title || "(untitled)"),
-        h("div", { class: "ytpod-sub" },
-          v.channelUrl ? h("a", { href: v.channelUrl }, v.channel) : v.channel,
-          v.durationSec ? `${v.channel ? " • " : ""}${Math.max(1, Math.round(v.durationSec * (1 - progress / 100) / 60))} min left` : "")));
+    const thumb = h("a", { class: "ytpod-thumb ytpod-has-prog", href: url, onclick: (e) => onWatchClick(e, v) },
+      h("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", loading: "lazy" }),
+      v.durationText && h("span", { class: "ytpod-dur" }, v.durationText),
+      h("div", { class: "ytpod-prog" }, h("div", { style: { width: progress + "%" } })));
+    const tile = h("div", { class: "ytpod-tile ytpod-cw-tile" },
+      thumb,
+      h("div", { class: "ytpod-meta ytpod-cw-meta" },
+        h("div", { class: "ytpod-cw-text" },
+          h("a", { class: "ytpod-title", href: url, title: v.title, onclick: (e) => onWatchClick(e, v) }, v.title || "(untitled)"),
+          h("div", { class: "ytpod-sub" },
+            v.channelUrl ? h("a", { href: v.channelUrl }, v.channel) : v.channel,
+            v.durationSec ? `${v.channel ? " • " : ""}${Math.max(1, Math.round(v.durationSec * (1 - progress / 100) / 60))} min left` : "")),
+        h("div", { class: "ytpod-actions" },
+          h("button", {
+            class: "ytpod-cw-dots", type: "button", title: "More actions", "aria-label": "More actions",
+            onclick: (e) => { e.preventDefault(); e.stopPropagation(); cwMenu(e.currentTarget, v); },
+          }, h("span", {}), h("span", {}), h("span", {})))));
+    let timer = 0;
+    thumb.addEventListener("mouseenter", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => cwPreview(thumb, v), 700);
+    });
+    thumb.addEventListener("mouseleave", () => {
+      clearTimeout(timer);
+      thumb.classList.remove("ytpod-cw-playing");
+      thumb.querySelector(".ytpod-cw-preview")?.remove();
+    });
+    return tile;
+  }
+
+  /**
+   * Muted preview from the point you stopped at. youtube-nocookie embed: not
+   * signed in, so it doesn't move your resume point or touch your History.
+   */
+  function cwPreview(thumb, v) {
+    if (!thumb.matches(":hover") || thumb.querySelector(".ytpod-cw-preview")) return;
+    const start = v.durationSec ? Math.floor(v.durationSec * Math.min(100, v.progress || 0) / 100) : 0;
+    const params = new URLSearchParams({
+      autoplay: 1, mute: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0, iv_load_policy: 3, fs: 0, start,
+    });
+    const frame = h("iframe", {
+      class: "ytpod-cw-preview", src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.id)}?${params}`,
+      allow: "autoplay; encrypted-media", tabindex: "-1", "aria-hidden": "true",
+    });
+    frame.addEventListener("load", () => setTimeout(() => thumb.classList.add("ytpod-cw-playing"), 400));
+    thumb.appendChild(frame);
+  }
+
+  /** Three-dots menu: one popup at a time, closed by any outside click, Escape or scroll. */
+  function cwMenu(btn, v) {
+    const open = document.getElementById("ytpod-cw-menu");
+    open?.remove();
+    if (open?.dataset.id === v.id) return; // second click on the same dots: just close
+    const url = `${location.origin}/watch?v=${encodeURIComponent(v.id)}`;
+    const item = (label, fn) => h("button", { type: "button", onclick: (e) => { e.stopPropagation(); menu.remove(); fn(); } }, label);
+    const menu = h("div", { id: "ytpod-cw-menu", role: "menu", dataset: { id: v.id } },
+      item("Save to Watch later", () => toggleWatchLater(v.id)),
+      item("Open in new tab", () => window.open(url, "_blank")),
+      v.channelUrl && item("Go to channel", () => { location.href = v.channelUrl; }),
+      item("Copy link", () => navigator.clipboard?.writeText(url).then(() => toast("Link copied"))),
+      item("Remove from Continue watching", () => {
+        const hidden = store.get("cwHidden", []);
+        store.set("cwHidden", [...hidden.filter((id) => id !== v.id), v.id].slice(-200));
+        cw.items = cw.items.filter((x) => x.id !== v.id);
+        store.set("cw", cw.items);
+        ensureContinueWatching();
+        toast("Removed from Continue watching", () => {
+          store.set("cwHidden", store.get("cwHidden", []).filter((id) => id !== v.id));
+          cw.fetchedAt = 0;
+          loadContinueWatching();
+        });
+      }));
+    document.body.appendChild(menu);
+    const r = btn.getBoundingClientRect();
+    const left = Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8);
+    const below = r.bottom + 4 + menu.offsetHeight < innerHeight;
+    menu.style.left = Math.max(8, left) + "px";
+    menu.style.top = (below ? r.bottom + 4 : r.top - menu.offsetHeight - 4) + "px";
+    const close = (e) => {
+      if (e.type === "keydown" && e.key !== "Escape") return;
+      if (e.type === "mousedown" && menu.contains(e.target)) return;
+      menu.remove();
+      document.removeEventListener("mousedown", close, true);
+      document.removeEventListener("keydown", close, true);
+      window.removeEventListener("scroll", close, true);
+    };
+    document.addEventListener("mousedown", close, true);
+    document.addEventListener("keydown", close, true);
+    window.addEventListener("scroll", close, true);
   }
 
   /** Put (or keep) the row above Home's grid, with the current list. */
@@ -3110,6 +3195,47 @@
       #ytpod-cw h2 { margin: 0; font: 700 20px/28px Roboto, Arial, sans-serif; color: var(--ytpod-text); }
       html:not(.ytpod-cw-ready) ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents { visibility: hidden !important; }
       #ytpod-cw .ytpod-grid { grid-template-columns: repeat(${CONFIG.tilesPerRow}, minmax(0, 1fr)); }
+      /* Tiles like YouTube's: thumbnail lifts and zooms a touch on hover, the preview fades in over it. */
+      #ytpod-cw .ytpod-cw-tile { position: relative; isolation: isolate; }
+      #ytpod-cw .ytpod-cw-tile::before {
+        content: ""; position: absolute; inset: -8px; border-radius: 16px; z-index: -1;
+        background: var(--ytpod-hover); opacity: 0; transition: opacity .2s ease;
+      }
+      #ytpod-cw .ytpod-cw-tile:hover::before { opacity: .5; }
+      #ytpod-cw .ytpod-thumb { transition: border-radius .2s ease, box-shadow .2s ease; isolation: isolate; }
+      #ytpod-cw .ytpod-thumb img { transition: transform .3s ease; }
+      #ytpod-cw .ytpod-thumb:hover { box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+      #ytpod-cw .ytpod-thumb:hover img { transform: scale(1.03); }
+      #ytpod-cw .ytpod-thumb.ytpod-cw-playing { border-radius: 4px; }
+      #ytpod-cw .ytpod-cw-preview {
+        position: absolute; inset: 0; width: 100%; height: 100%; border: 0; z-index: 1;
+        pointer-events: none; opacity: 0; transition: opacity .25s ease;
+      }
+      #ytpod-cw .ytpod-cw-playing .ytpod-cw-preview { opacity: 1; }
+      #ytpod-cw .ytpod-cw-playing .ytpod-dur { opacity: 0; }
+      #ytpod-cw .ytpod-prog { z-index: 2; }
+      #ytpod-cw .ytpod-cw-meta { display: flex; align-items: flex-start; gap: 4px; padding-right: 0; }
+      #ytpod-cw .ytpod-cw-text { flex: 1; min-width: 0; }
+      #ytpod-cw .ytpod-actions { flex: none; flex-wrap: nowrap; gap: 0; margin: -4px -8px 0 0; }
+      #ytpod-cw .ytpod-actions .ytpod-wl, #ytpod-cw .ytpod-cw-dots { opacity: 0; transition: opacity .15s; }
+      #ytpod-cw .ytpod-cw-tile:hover :is(.ytpod-wl, .ytpod-cw-dots), #ytpod-cw .ytpod-wl.ytpod-wl-on { opacity: 1; }
+      #ytpod-cw .ytpod-cw-dots {
+        width: 30px; height: 30px; padding: 0; border: none; border-radius: 50%; background: none; cursor: pointer;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--ytpod-text);
+      }
+      #ytpod-cw .ytpod-cw-dots:hover { background: var(--ytpod-hover); }
+      #ytpod-cw .ytpod-cw-dots span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+      #ytpod-cw-menu {
+        position: fixed; z-index: 3000; min-width: 220px; padding: 8px 0; border-radius: 12px;
+        background: var(--yt-spec-menu-background, #fff); color: var(--yt-spec-text-primary, #0f0f0f);
+        box-shadow: 0 4px 32px rgba(0,0,0,.2);
+      }
+      html[dark] #ytpod-cw-menu { background: var(--yt-spec-menu-background, #282828); color: var(--yt-spec-text-primary, #f1f1f1); }
+      #ytpod-cw-menu button {
+        display: block; width: 100%; padding: 0 16px; height: 36px; border: none; background: none; color: inherit;
+        text-align: left; font: 400 14px/36px Roboto, Arial, sans-serif; cursor: pointer;
+      }
+      #ytpod-cw-menu button:hover { background: var(--yt-spec-10-percent-layer, rgba(128,128,128,.15)); }
       @media (max-width: ${CONFIG.tilesPerRow * (CONFIG.tileMinWidth + CONFIG.tileGapX) + 300}px) {
         #ytpod-cw .ytpod-grid { grid-template-columns: repeat(auto-fill, minmax(${CONFIG.tileMinWidth}px, 1fr)); }
       }` : "";

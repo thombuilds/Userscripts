@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
-// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid.
-// @version      1.17.13
+// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
+// @version      1.17.14
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -29,6 +29,7 @@
  *  12c. WATCH LATER       – add/remove Watch later button next to each video's three-dots menu
  *  13. SHORTS              – hide Shorts everywhere, open /shorts/ links in the normal player
  *  14. GRID LAYOUT         – 5 tiles per row on every YouTube video grid, same as the Podcasts page
+ *  14b. CONTINUE WATCHING – row of half-watched videos (from History) at the top of Home
  *  15. BOOT                – start-up + one throttled MutationObserver
  *
  * Every id / class we add starts with "ytpod-" so it never clashes with YouTube.
@@ -175,6 +176,13 @@
     // this. YouTube goes from "11 months ago" to "1 year ago", so 1 = older than
     // a year. 0 = show everything. English UI only.
     homeHideOlderThanYears: 1,
+    // A "Continue watching" row at the top of Home: videos from your History
+    // you stopped partway through (progress between the two percentages),
+    // most recently watched first, at most continueWatchingMax of them.
+    continueWatching: true,
+    continueWatchingMax: 5,
+    continueWatchingMinPercent: 2,
+    continueWatchingMaxPercent: 95,
 
     // ---- Grids (Home, Subscriptions, channel pages, and our Podcasts page) ----
     // Every video grid shows tilesPerRow tiles per row. In a narrow window it
@@ -189,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.13"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.14"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -964,7 +972,7 @@
    *    them, with fallbacks for light (default) and dark (html[dark]).
    * ==================================================================== */
   const CSS = `
-    #ytpod-page, .ytpod-guide-entry, .ytpod-mini-entry, #ytpod-toast {
+    #ytpod-page, #ytpod-cw, .ytpod-guide-entry, .ytpod-mini-entry, #ytpod-toast {
       --ytpod-text:  var(--yt-spec-text-primary, #0f0f0f);
       --ytpod-text2: var(--yt-spec-text-secondary, #606060);
       --ytpod-hover: var(--yt-spec-10-percent-layer, rgba(0,0,0,.1));
@@ -973,7 +981,7 @@
       --ytpod-red:   var(--yt-spec-static-brand-red, #f00);
       --ytpod-blue:  var(--yt-spec-call-to-action, #065fd4);
     }
-    html[dark] #ytpod-page, html[dark] .ytpod-guide-entry, html[dark] .ytpod-mini-entry, html[dark] #ytpod-toast {
+    html[dark] #ytpod-page, html[dark] #ytpod-cw, html[dark] .ytpod-guide-entry, html[dark] .ytpod-mini-entry, html[dark] #ytpod-toast {
       --ytpod-text:  var(--yt-spec-text-primary, #f1f1f1);
       --ytpod-text2: var(--yt-spec-text-secondary, #aaa);
       --ytpod-hover: var(--yt-spec-10-percent-layer, rgba(255,255,255,.1));
@@ -1183,7 +1191,7 @@
     if (document.getElementById("ytpod-style")) return;
     const style = document.createElement("style");
     style.id = "ytpod-style";
-    style.textContent = CSS + playerCss() + versionCss() + shortsCss() + gridCss() + guideCss() + shelfHoldCss(); // textContent on <style> is fine under Trusted Types
+    style.textContent = CSS + playerCss() + versionCss() + shortsCss() + gridCss() + guideCss() + shelfHoldCss() + cwCss(); // textContent on <style> is fine under Trusted Types
     (document.head || document.documentElement).appendChild(style);
   }
 
@@ -1741,6 +1749,7 @@
   });
   document.addEventListener("yt-navigate-finish", () => {
     redirectShorts();
+    if (location.pathname === "/") loadContinueWatching();
     ensureGuideEntries();
     if (location.pathname.startsWith("/watch")) applyHighestQuality();
     if (location.hash === HASH || Date.now() < reopenUntil) {
@@ -3001,6 +3010,97 @@
   }
 
   /* ======================================================================
+   * 14b. CONTINUE WATCHING
+   *    A row at the top of Home with the videos you stopped partway through,
+   *    taken from the first page of /feed/history (most recent first; its
+   *    tiles carry the red progress bar's percentage). Refetched each time
+   *    you come back to Home (at most once a minute). UNSURE: Home's
+   *    element names.
+   * ==================================================================== */
+  const cw = { items: [], fetchedAt: 0, loading: false, el: null, grid: null, sig: "" };
+
+  async function loadContinueWatching() {
+    if (!CONFIG.continueWatching || cw.loading || Date.now() - cw.fetchedAt < 60000) return;
+    cw.loading = true;
+    try {
+      const { videos } = collectVideos(await fetchInitialData("/feed/history"));
+      cw.items = videos
+        .filter((v) => v.progress >= CONFIG.continueWatchingMinPercent && v.progress <= CONFIG.continueWatchingMaxPercent)
+        .filter((v) => !v.badges.some((b) => /^live$/i.test(b)))
+        .slice(0, CONFIG.continueWatchingMax);
+      cw.fetchedAt = Date.now();
+    } catch (e) {
+      console.warn("[YT Tweaks] Continue watching:", e);
+      cw.fetchedAt = Date.now() - 50000; // retry in ~10 s, not on every tick
+    } finally {
+      cw.loading = false;
+      ensureContinueWatching();
+    }
+  }
+
+  function cwTile(v) {
+    const url = `/watch?v=${encodeURIComponent(v.id)}`;
+    const progress = Math.min(100, v.progress || 0);
+    return h("div", { class: "ytpod-tile" },
+      h("a", { class: "ytpod-thumb ytpod-has-prog", href: url, onclick: (e) => onWatchClick(e, v) },
+        h("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", loading: "lazy" }),
+        v.durationText && h("span", { class: "ytpod-dur" }, v.durationText),
+        h("div", { class: "ytpod-prog" }, h("div", { style: { width: progress + "%" } }))),
+      h("div", { class: "ytpod-meta" },
+        h("a", { class: "ytpod-title", href: url, title: v.title, onclick: (e) => onWatchClick(e, v) }, v.title || "(untitled)"),
+        h("div", { class: "ytpod-sub" },
+          v.channelUrl ? h("a", { href: v.channelUrl }, v.channel) : v.channel,
+          v.durationSec ? `${v.channel ? " • " : ""}${Math.max(1, Math.round(v.durationSec * (1 - progress / 100) / 60))} min left` : "")));
+  }
+
+  /** Put (or keep) the row above Home's grid, with the current list. */
+  function ensureContinueWatching() {
+    if (!CONFIG.continueWatching) return;
+    const grid = document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) ytd-rich-grid-renderer');
+    const contents = grid?.querySelector(":scope > #contents");
+    if (location.pathname !== "/" || !contents) {
+      cw.el?.remove();
+      return;
+    }
+    if (!cw.fetchedAt) loadContinueWatching();
+    if (!cw.el) {
+      cw.grid = h("div", { class: "ytpod-grid" });
+      cw.el = h("section", { id: "ytpod-cw" },
+        h("div", { class: "ytpod-cw-head" },
+          h("h2", {}, "Continue watching"),
+          h("a", { class: "ytpod-cw-all", href: "/feed/history" }, "History")),
+        cw.grid);
+    }
+    const sig = cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
+    if (sig !== cw.sig) {
+      cw.sig = sig;
+      cw.grid.replaceChildren(...cw.items.map(cwTile));
+    }
+    cw.el.hidden = !cw.items.length;
+    if (cw.el.parentNode !== grid || cw.el.nextElementSibling !== contents) grid.insertBefore(cw.el, contents);
+    // Line up with the tiles: same side margins as the grid's #contents, plus half the tile gap.
+    const cs = getComputedStyle(contents);
+    const half = CONFIG.tileGapX / 2;
+    const ml = `calc(${cs.marginLeft} + ${cs.paddingLeft} + ${half}px)`;
+    const mr = `calc(${cs.marginRight} + ${cs.paddingRight} + ${half}px)`;
+    if (cw.el.style.marginLeft !== ml) cw.el.style.marginLeft = ml;
+    if (cw.el.style.marginRight !== mr) cw.el.style.marginRight = mr;
+  }
+
+  const cwCss = () => CONFIG.continueWatching ? `
+      #ytpod-cw { margin-top: 8px; margin-bottom: ${CONFIG.tileGapY}px; padding-bottom: ${CONFIG.tileGapY}px;
+        border-bottom: 1px solid var(--yt-spec-10-percent-layer, rgba(128,128,128,.25)); }
+      #ytpod-cw[hidden] { display: none; }
+      #ytpod-cw .ytpod-cw-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 16px; }
+      #ytpod-cw h2 { margin: 0; font: 700 20px/28px Roboto, Arial, sans-serif; color: var(--ytpod-text); }
+      #ytpod-cw .ytpod-cw-all { font: 500 14px/20px Roboto, Arial, sans-serif; color: var(--ytpod-blue); text-decoration: none; }
+      #ytpod-cw .ytpod-cw-all:hover { text-decoration: underline; }
+      #ytpod-cw .ytpod-grid { grid-template-columns: repeat(${CONFIG.tilesPerRow}, minmax(0, 1fr)); }
+      @media (max-width: ${CONFIG.tilesPerRow * (CONFIG.tileMinWidth + CONFIG.tileGapX) + 300}px) {
+        #ytpod-cw .ytpod-grid { grid-template-columns: repeat(auto-fill, minmax(${CONFIG.tileMinWidth}px, 1fr)); }
+      }` : "";
+
+  /* ======================================================================
    * 15. BOOT
    * ==================================================================== */
 
@@ -3020,6 +3120,7 @@
       hideShortsByText();
       hideShelvesByTitle();
       hideOldHomeVideos();
+      ensureContinueWatching();
       hideGuideSections();
       compactSidebar();
       sbSync();

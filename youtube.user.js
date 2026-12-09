@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.17.19
+// @version      1.17.20
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.19"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.20"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -3133,11 +3133,31 @@
     const el = document.createElement("ytd-rich-item-renderer");
     el.classList.add("ytpod-cw-native");
     try {
-      el.data = { content };
+      el.data = { content: withoutHoverButtons(content) };
     } catch {
       return cwTile(v);
     }
     return el;
+  }
+
+  /**
+   * History entries carry "Watch later" / "Add to queue" buttons that show on
+   * the thumbnail on hover; Home's tiles don't (and our Watch later button
+   * already sits by the three dots). A copy with those overlays dropped.
+   * UNSURE: overlay names (older renderer and newer view model).
+   */
+  const HOVER_BUTTON_KEYS = ["thumbnailOverlayToggleButtonRenderer", "thumbnailHoverOverlayToggleActionsViewModel"];
+  function withoutHoverButtons(content) {
+    const copy = JSON.parse(JSON.stringify(content));
+    const isHoverButton = (x) => x && typeof x === "object" && Object.keys(x).some((k) => HOVER_BUTTON_KEYS.includes(k));
+    walk(copy, (o) => {
+      for (const k in o) {
+        if (Array.isArray(o[k])) o[k] = o[k].filter((x) => !isHoverButton(x));
+        else if (HOVER_BUTTON_KEYS.includes(k)) delete o[k];
+      }
+      return false;
+    });
+    return copy;
   }
 
   /** Three-dots menu: one popup at a time, closed by any outside click, Escape or scroll. */

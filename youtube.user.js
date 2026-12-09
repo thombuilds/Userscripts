@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.17.15
+// @version      1.17.14
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.15"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.14"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -3017,24 +3017,13 @@
    *    you come back to Home (at most once a minute). UNSURE: Home's
    *    element names.
    * ==================================================================== */
-  // raw: video id → its renderer JSON from History ({ lockupViewModel } or { videoRenderer }).
-  // native: draw YouTube's own tiles (hover preview, three-dots menu…); false
-  // once they failed to render, then our own tiles are used instead.
-  const cw = { items: [], raw: new Map(), fetchedAt: 0, loading: false, el: null, grid: null, sig: "", native: null, drawnAt: 0 };
+  const cw = { items: [], fetchedAt: 0, loading: false, el: null, grid: null, sig: "" };
 
   async function loadContinueWatching() {
     if (!CONFIG.continueWatching || cw.loading || Date.now() - cw.fetchedAt < 60000) return;
     cw.loading = true;
     try {
-      const data = await fetchInitialData("/feed/history");
-      const { videos } = collectVideos(data);
-      const raw = new Map();
-      walk(data, (o) => {
-        const id = o.lockupViewModel?.contentId || o.videoRenderer?.videoId;
-        if (id && !raw.has(id)) raw.set(id, o.lockupViewModel ? { lockupViewModel: o.lockupViewModel } : { videoRenderer: o.videoRenderer });
-        return !!id;
-      });
-      cw.raw = raw;
+      const { videos } = collectVideos(await fetchInitialData("/feed/history"));
       cw.items = videos
         .filter((v) => v.progress >= CONFIG.continueWatchingMinPercent && v.progress <= CONFIG.continueWatchingMaxPercent)
         .filter((v) => !v.badges.some((b) => /^live$/i.test(b)))
@@ -3061,27 +3050,7 @@
         h("a", { class: "ytpod-title", href: url, title: v.title, onclick: (e) => onWatchClick(e, v) }, v.title || "(untitled)"),
         h("div", { class: "ytpod-sub" },
           v.channelUrl ? h("a", { href: v.channelUrl }, v.channel) : v.channel,
-          v.durationSec ? `${v.channel ? " • " : ""}${Math.max(1, Math.round(v.durationSec * (1 - progress / 100) / 60))} min left` : ""),
-        h("div", { class: "ytpod-actions" })));
-  }
-
-  /**
-   * YouTube's own Home tile, fed the History entry's data: same hover
-   * preview, three-dots menu and Watch later button as the rest of Home.
-   * Needs the page world (Polymer reads .data). UNSURE: that a History entry
-   * renders as a Home tile.
-   */
-  function cwNativeTile(v) {
-    const content = cw.raw.get(v.id);
-    if (!content) return cwTile(v);
-    const el = document.createElement("ytd-rich-item-renderer");
-    el.classList.add("ytpod-cw-native");
-    try {
-      el.data = { content };
-    } catch {
-      return cwTile(v);
-    }
-    return el;
+          v.durationSec ? `${v.channel ? " • " : ""}${Math.max(1, Math.round(v.durationSec * (1 - progress / 100) / 60))} min left` : "")));
   }
 
   /** Put (or keep) the row above Home's grid, with the current list. */
@@ -3102,20 +3071,10 @@
           h("a", { class: "ytpod-cw-all", href: "/feed/history" }, "History")),
         cw.grid);
     }
-    if (cw.native === null) cw.native = inPageWorld();
-    // YouTube's tiles didn't draw (no video link after 3 s): use ours from now on.
-    if (cw.native && cw.drawnAt && Date.now() - cw.drawnAt > 3000 &&
-        [...cw.grid.querySelectorAll(".ytpod-cw-native")].some((el) => !el.querySelector('a[href*="/watch?v="]'))) {
-      console.warn("[YT Tweaks] Continue watching: YouTube's tiles didn't render, using simple tiles");
-      cw.native = false;
-      cw.sig = "";
-    }
-    const sig = (cw.native ? "n:" : "s:") + cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
+    const sig = cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
     if (sig !== cw.sig) {
       cw.sig = sig;
-      cw.grid.replaceChildren(...cw.items.map(cw.native ? cwNativeTile : cwTile));
-      cw.drawnAt = Date.now();
-      if (cw.native) setTimeout(scheduleTick, 3100); // run the check above even if nothing else changes
+      cw.grid.replaceChildren(...cw.items.map(cwTile));
     }
     cw.el.hidden = !cw.items.length;
     if (cw.el.parentNode !== grid || cw.el.nextElementSibling !== contents) grid.insertBefore(cw.el, contents);
@@ -3137,14 +3096,6 @@
       #ytpod-cw .ytpod-cw-all { font: 500 14px/20px Roboto, Arial, sans-serif; color: var(--ytpod-blue); text-decoration: none; }
       #ytpod-cw .ytpod-cw-all:hover { text-decoration: underline; }
       #ytpod-cw .ytpod-grid { grid-template-columns: repeat(${CONFIG.tilesPerRow}, minmax(0, 1fr)); }
-      /* YouTube's own tiles sit in our grid, not theirs: let the grid size them. */
-      #ytpod-cw ytd-rich-item-renderer { width: auto !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; }
-      /* Simple tiles: YouTube-like hover (thumbnail zooms slightly, corners tighten). */
-      #ytpod-cw .ytpod-thumb { transition: border-radius .2s ease; }
-      #ytpod-cw .ytpod-thumb img { transition: transform .2s ease; }
-      #ytpod-cw .ytpod-tile:hover .ytpod-thumb { border-radius: 8px; }
-      #ytpod-cw .ytpod-tile:hover .ytpod-thumb img { transform: scale(1.04); }
-      #ytpod-cw .ytpod-actions:empty { display: none; }
       @media (max-width: ${CONFIG.tilesPerRow * (CONFIG.tileMinWidth + CONFIG.tileGapX) + 300}px) {
         #ytpod-cw .ytpod-grid { grid-template-columns: repeat(auto-fill, minmax(${CONFIG.tileMinWidth}px, 1fr)); }
       }` : "";

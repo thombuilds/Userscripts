@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.17.18
+// @version      1.17.19
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.18"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.19"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -3021,10 +3021,15 @@
    *    element names.
    * ==================================================================== */
   const cwSaved = store.get("cw", null);
+  // raw: video id → its renderer JSON from History ({ lockupViewModel } or
+  // { videoRenderer }), saved with the list. native: draw YouTube's own tiles
+  // (hover preview, three-dots menu…) from it; false once they failed to
+  // render, then our own tiles (cwTile) are used instead.
   const cw = {
     items: Array.isArray(cwSaved) ? cwSaved : [],
+    raw: new Map(Object.entries(store.get("cwRaw", {}) || {})),
     known: Array.isArray(cwSaved), // a list (saved or fetched) is there to draw
-    fetchedAt: 0, loading: false, el: null, grid: null, sig: "", holdSince: 0,
+    fetchedAt: 0, loading: false, el: null, grid: null, sig: "", holdSince: 0, native: null, drawnAt: 0,
   };
   const cwHoldMs = 2500;
 
@@ -3032,7 +3037,14 @@
     if (!CONFIG.continueWatching || cw.loading || Date.now() - cw.fetchedAt < 60000) return;
     cw.loading = true;
     try {
-      const { videos } = collectVideos(await fetchInitialData("/feed/history"));
+      const data = await fetchInitialData("/feed/history");
+      const { videos } = collectVideos(data);
+      const raw = new Map();
+      walk(data, (o) => {
+        const id = o.lockupViewModel?.contentId || o.videoRenderer?.videoId;
+        if (id && !raw.has(id)) raw.set(id, o.lockupViewModel ? { lockupViewModel: o.lockupViewModel } : { videoRenderer: o.videoRenderer });
+        return !!id;
+      });
       cw.items = videos
         .filter((v) => v.progress >= CONFIG.continueWatchingMinPercent && v.progress <= CONFIG.continueWatchingMaxPercent)
         .filter((v) => !v.badges.some((b) => /^live$/i.test(b)))
@@ -3040,7 +3052,9 @@
         .slice(0, CONFIG.continueWatchingMax);
       cw.fetchedAt = Date.now();
       cw.known = true;
+      cw.raw = new Map(cw.items.filter((v) => raw.has(v.id)).map((v) => [v.id, raw.get(v.id)]));
       store.set("cw", cw.items);
+      store.set("cwRaw", Object.fromEntries(cw.raw));
     } catch (e) {
       console.warn("[YT Tweaks] Continue watching:", e);
       cw.fetchedAt = Date.now() - 50000; // retry in ~10 s, not on every tick
@@ -3107,6 +3121,25 @@
     thumb.appendChild(frame);
   }
 
+  /**
+   * YouTube's own Home tile, fed the History entry's data: same hover
+   * preview, three-dots menu and Watch later button as the rest of Home.
+   * Needs the page world (Polymer reads .data). UNSURE: that a History entry
+   * renders as a Home tile.
+   */
+  function cwNativeTile(v) {
+    const content = cw.raw.get(v.id);
+    if (!content) return cwTile(v);
+    const el = document.createElement("ytd-rich-item-renderer");
+    el.classList.add("ytpod-cw-native");
+    try {
+      el.data = { content };
+    } catch {
+      return cwTile(v);
+    }
+    return el;
+  }
+
   /** Three-dots menu: one popup at a time, closed by any outside click, Escape or scroll. */
   function cwMenu(btn, v) {
     const open = document.getElementById("ytpod-cw-menu");
@@ -3164,10 +3197,20 @@
         h("div", { class: "ytpod-cw-head" }, h("h2", {}, "Continue watching")),
         cw.grid);
     }
-    const sig = cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
+    if (cw.native === null) cw.native = inPageWorld();
+    // YouTube's tiles didn't draw (no video link after 3 s): use ours from now on.
+    if (cw.native && cw.drawnAt && Date.now() - cw.drawnAt > 3000 &&
+        [...cw.grid.querySelectorAll(".ytpod-cw-native")].some((el) => !el.querySelector('a[href*="/watch?v="]'))) {
+      console.warn("[YT Tweaks] Continue watching: YouTube's tiles didn't render, using simple tiles");
+      cw.native = false;
+      cw.sig = "";
+    }
+    const sig = (cw.native ? "n:" : "s:") + cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
     if (sig !== cw.sig) {
       cw.sig = sig;
-      cw.grid.replaceChildren(...cw.items.map(cwTile));
+      cw.grid.replaceChildren(...cw.items.map(cw.native ? cwNativeTile : cwTile));
+      cw.drawnAt = Date.now();
+      if (cw.native) setTimeout(scheduleTick, 3100); // run the check above even if nothing else changes
     }
     cw.el.hidden = !cw.items.length;
     if (cw.el.parentNode !== grid || cw.el.nextElementSibling !== contents) grid.insertBefore(cw.el, contents);
@@ -3195,7 +3238,9 @@
       #ytpod-cw h2 { margin: 0; font: 700 20px/28px Roboto, Arial, sans-serif; color: var(--ytpod-text); }
       html:not(.ytpod-cw-ready) ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents { visibility: hidden !important; }
       #ytpod-cw .ytpod-grid { grid-template-columns: repeat(${CONFIG.tilesPerRow}, minmax(0, 1fr)); }
-      /* Tiles like YouTube's: thumbnail lifts and zooms a touch on hover, the preview fades in over it. */
+      /* YouTube's own tiles sit in our grid, not theirs: let the grid size them. */
+      #ytpod-cw ytd-rich-item-renderer { width: auto !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; }
+      /* Our fallback tiles, made to look like YouTube's: thumbnail lifts and zooms a touch on hover, the preview fades in over it. */
       #ytpod-cw .ytpod-cw-tile { position: relative; isolation: isolate; }
       #ytpod-cw .ytpod-cw-tile::before {
         content: ""; position: absolute; inset: -8px; border-radius: 16px; z-index: -1;

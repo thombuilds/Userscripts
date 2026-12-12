@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.17.20
+// @version      1.17.21
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.20"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.21"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -3017,7 +3017,7 @@
    *    you come back to Home (at most once a minute). The last list is
    *    saved, so the row draws straight away from it and only updates in
    *    place. Home's videos stay hidden until the row is in (at most
-   *    cwHoldMs), so the grid never jumps down under it. UNSURE: Home's
+   *    cwHoldMs), so the grid never jumps down under it; the row itself also stays hidden until its tiles have drawn. UNSURE: Home's
    *    element names.
    * ==================================================================== */
   const cwSaved = store.get("cw", null);
@@ -3241,12 +3241,23 @@
     const mr = `calc(${cs.marginRight} + ${cs.paddingRight} + ${half}px)`;
     if (cw.el.style.marginLeft !== ml) cw.el.style.marginLeft = ml;
     if (cw.el.style.marginRight !== mr) cw.el.style.marginRight = mr;
-    // Let Home's videos show once the row is in with a list, or after cwHoldMs.
+    // Let Home's videos (and the row) show once the row is in with a list and
+    // YouTube's tiles in it have drawn, or after cwHoldMs. Until then both stay
+    // hidden, so you never see the heading over an empty row.
     const root = document.documentElement;
     if (!root.classList.contains("ytpod-cw-ready")) {
       cw.holdSince ||= Date.now();
-      if (cw.known || Date.now() - cw.holdSince > cwHoldMs) root.classList.add("ytpod-cw-ready");
-      else setTimeout(scheduleTick, cwHoldMs + 100);
+      const drawn = !cw.native || [...cw.grid.querySelectorAll(".ytpod-cw-native")].every((el) => el.querySelector('a[href*="/watch?v="]'));
+      const late = Date.now() - cw.holdSince > cwHoldMs;
+      if (late && cw.known && !drawn) {
+        // YouTube's tiles are still blank: switch to ours now rather than show an empty row.
+        console.warn("[YT Tweaks] Continue watching: YouTube's tiles were slow, using simple tiles");
+        cw.native = false;
+        cw.sig = "s:" + cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
+        cw.grid.replaceChildren(...cw.items.map(cwTile));
+      }
+      if ((cw.known && drawn) || late) root.classList.add("ytpod-cw-ready");
+      else setTimeout(scheduleTick, late ? 100 : cwHoldMs + 100);
     }
   }
 
@@ -3256,7 +3267,8 @@
       #ytpod-cw[hidden] { display: none; }
       #ytpod-cw .ytpod-cw-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 16px; }
       #ytpod-cw h2 { margin: 0; font: 700 20px/28px Roboto, Arial, sans-serif; color: var(--ytpod-text); }
-      html:not(.ytpod-cw-ready) ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents { visibility: hidden !important; }
+      html:not(.ytpod-cw-ready) ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents,
+      html:not(.ytpod-cw-ready) #ytpod-cw { visibility: hidden !important; }
       #ytpod-cw .ytpod-grid { grid-template-columns: repeat(${CONFIG.tilesPerRow}, minmax(0, 1fr)); }
       /* YouTube's own tiles sit in our grid, not theirs: let the grid size them. */
       #ytpod-cw ytd-rich-item-renderer { width: auto !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; }

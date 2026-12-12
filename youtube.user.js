@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.17.21
+// @version      1.17.22
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.21"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.22"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -3030,6 +3030,7 @@
     raw: new Map(Object.entries(store.get("cwRaw", {}) || {})),
     known: Array.isArray(cwSaved), // a list (saved or fetched) is there to draw
     fetchedAt: 0, loading: false, el: null, grid: null, sig: "", holdSince: 0, native: null, drawnAt: 0,
+    stage: null, stageAt: 0, // refreshed tiles drawing out of sight, swapped in once filled
   };
   const cwHoldMs = 2500;
 
@@ -3203,6 +3204,10 @@
     window.addEventListener("scroll", close, true);
   }
 
+  /** Has YouTube filled in this tile yet (link and title), or is it still a blank shell? */
+  const cwTileDrawn = (el) => !el.classList.contains("ytpod-cw-native") ||
+    (!!el.querySelector('a[href*="/watch?v="]') && el.textContent.replace(/\s+/g, "").length > 0);
+
   /** Put (or keep) the row above Home's grid, with the current list. */
   function ensureContinueWatching() {
     if (!CONFIG.continueWatching) return;
@@ -3220,7 +3225,7 @@
     if (cw.native === null) cw.native = inPageWorld();
     // YouTube's tiles didn't draw (no video link after 3 s): use ours from now on.
     if (cw.native && cw.drawnAt && Date.now() - cw.drawnAt > 3000 &&
-        [...cw.grid.querySelectorAll(".ytpod-cw-native")].some((el) => !el.querySelector('a[href*="/watch?v="]'))) {
+        [...cw.grid.children].some((el) => !cwTileDrawn(el))) {
       console.warn("[YT Tweaks] Continue watching: YouTube's tiles didn't render, using simple tiles");
       cw.native = false;
       cw.sig = "";
@@ -3228,9 +3233,36 @@
     const sig = (cw.native ? "n:" : "s:") + cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
     if (sig !== cw.sig) {
       cw.sig = sig;
-      cw.grid.replaceChildren(...cw.items.map(cw.native ? cwNativeTile : cwTile));
-      cw.drawnAt = Date.now();
+      const tiles = cw.items.map(cw.native ? cwNativeTile : cwTile);
+      cw.stage?.remove();
+      cw.stage = null;
+      if (cw.native && cw.grid.childElementCount) {
+        // Tiles already showing (saved list, then History came back changed):
+        // draw the new ones out of sight and swap them in once filled, so the
+        // row never goes blank while YouTube renders them.
+        cw.stage = h("div", { class: "ytpod-grid ytpod-cw-stage", "aria-hidden": "true" }, ...tiles);
+        cw.stageAt = Date.now();
+        cw.el.appendChild(cw.stage);
+      } else {
+        cw.grid.replaceChildren(...tiles);
+        cw.drawnAt = Date.now();
+      }
       if (cw.native) setTimeout(scheduleTick, 3100); // run the check above even if nothing else changes
+    }
+    if (cw.stage) {
+      if ([...cw.stage.children].every(cwTileDrawn)) {
+        cw.grid.replaceChildren(...cw.stage.children);
+        cw.stage.remove();
+        cw.stage = null;
+      } else if (Date.now() - cw.stageAt > 3000) {
+        // YouTube's tiles never filled: keep the old row, use simple tiles from now on.
+        console.warn("[YT Tweaks] Continue watching: YouTube's tiles didn't render, using simple tiles");
+        cw.stage.remove();
+        cw.stage = null;
+        cw.native = false;
+        cw.sig = "";
+        setTimeout(scheduleTick, 0);
+      } else setTimeout(scheduleTick, 200);
     }
     cw.el.hidden = !cw.items.length;
     if (cw.el.parentNode !== grid || cw.el.nextElementSibling !== contents) grid.insertBefore(cw.el, contents);
@@ -3247,7 +3279,7 @@
     const root = document.documentElement;
     if (!root.classList.contains("ytpod-cw-ready")) {
       cw.holdSince ||= Date.now();
-      const drawn = !cw.native || [...cw.grid.querySelectorAll(".ytpod-cw-native")].every((el) => el.querySelector('a[href*="/watch?v="]'));
+      const drawn = [...cw.grid.children].every(cwTileDrawn);
       const late = Date.now() - cw.holdSince > cwHoldMs;
       if (late && cw.known && !drawn) {
         // YouTube's tiles are still blank: switch to ours now rather than show an empty row.
@@ -3265,6 +3297,8 @@
       #ytpod-cw { margin-top: 8px; margin-bottom: ${CONFIG.tileGapY}px; padding-bottom: ${CONFIG.tileGapY}px;
         border-bottom: 1px solid var(--yt-spec-10-percent-layer, rgba(128,128,128,.25)); }
       #ytpod-cw[hidden] { display: none; }
+      #ytpod-cw { position: relative; }
+      #ytpod-cw .ytpod-cw-stage { position: absolute; left: 0; right: 0; top: 0; visibility: hidden !important; pointer-events: none; }
       #ytpod-cw .ytpod-cw-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 16px; }
       #ytpod-cw h2 { margin: 0; font: 700 20px/28px Roboto, Arial, sans-serif; color: var(--ytpod-text); }
       html:not(.ytpod-cw-ready) ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents,

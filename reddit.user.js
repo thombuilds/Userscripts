@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.17
+// @version      1.5.18
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -47,10 +47,20 @@
    * while the page loads, so nothing visibly fades from Reddit's white to
    * our colors. Removed again once the page has finished loading.
    * -------------------------------------------------------------------- */
+  // Day / dark mode (toggled by the sun/moon button in the header, 3h).
+  // Saved per browser; dark unless you've picked day.
+  const THEME_KEY = "nw-theme";
+  const isLight = () => { try { return localStorage.getItem(THEME_KEY) === "light"; } catch (err) { return false; } };
+  document.documentElement.classList.toggle("nw-light", isLight());
+  // Another tab, or the post pane's iframe, switched mode: follow along.
+  window.addEventListener("storage", (e) => {
+    if (e.key === THEME_KEY) document.documentElement.classList.toggle("nw-light", isLight());
+  });
+
   const earlyStyle = document.createElement("style");
   earlyStyle.id = "nw-early";
   earlyStyle.textContent = `
-    html, body { background: #12141a !important; }   /* dark --nw-bg */
+    html, body { background: ${isLight() ? "#e9ecf1" : "#12141a"} !important; }   /* --nw-bg */
     *, *::before, *::after { transition: none !important; }
   `;
   (document.head || document.documentElement).appendChild(earlyStyle);
@@ -289,9 +299,8 @@
       color-scheme: light;
     }
 
-    /* Dark set: always on (overrides the light values above, which are kept
-       only as a reference). */
-    :root {
+    /* Dark set: on unless day mode is picked (<html class="nw-light">). */
+    :root:not(.nw-light) {
       --nw-bg:          #12141a;
       --nw-bg-gradient: linear-gradient(160deg, #0f1115 0%, #161920 45%, #1c2029 100%);
       --nw-card:        rgba(32, 36, 45, 0.72);
@@ -352,6 +361,8 @@
     prefs: svgIcon("<path d='M4 6h9'/><path d='M19 6h1'/><circle cx='16' cy='6' r='2.5'/><path d='M4 12h2'/><path d='M12 12h8'/><circle cx='9' cy='12' r='2.5'/><path d='M4 18h11'/><circle cx='18' cy='18' r='2.5'/>"),
     logout: svgIcon("<path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/><path d='M16 17l5-5-5-5'/><path d='M21 12H9'/>"),
     chevron: svgIcon("<path d='M6 9l6 6 6-6'/>"),
+    sun: svgIcon("<circle cx='12' cy='12' r='4'/><path d='M12 2v2'/><path d='M12 20v2'/><path d='M4.9 4.9l1.4 1.4'/><path d='M17.7 17.7l1.4 1.4'/><path d='M2 12h2'/><path d='M20 12h2'/><path d='M4.9 19.1l1.4-1.4'/><path d='M17.7 6.3l1.4-1.4'/>"),
+    moon: svgIcon("<path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'/>"),
   };
 
   /* ======================================================================
@@ -509,6 +520,9 @@
     .nw-hbtn-modmail { --nw-icon: ${ICONS.modmail}; }
     .nw-hbtn-chat    { --nw-icon: ${ICONS.chat}; }
     .nw-hbtn-bell    { --nw-icon: ${ICONS.bell}; }
+    /* Day/dark toggle: shows the mode you'd switch to */
+    .nw-hbtn-theme   { --nw-icon: ${ICONS.sun}; }
+    html.nw-light .nw-hbtn-theme { --nw-icon: ${ICONS.moon}; }
     /* A link we don't recognise: Reddit's own icon, in the same round button */
     .nw-hbtn-raw::before { display: none; }
     .nw-hbtn-raw > a { display: block; margin: 0 !important; }
@@ -2724,10 +2738,37 @@
     return null;
   }
 
+  function themeButton() {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "nw-hbtn nw-hbtn-theme";
+    const label = () => (isLight() ? "Dark mode" : "Day mode");
+    btn.title = label();
+    btn.setAttribute("aria-label", btn.title);
+    btn.addEventListener("click", () => {
+      const light = !isLight();
+      try { localStorage.setItem(THEME_KEY, light ? "light" : "dark"); } catch (err) { /* blocked */ }
+      document.documentElement.classList.toggle("nw-light", light);
+      // The post pane's iframe is the same site: switch it right away too.
+      document.querySelectorAll(".nw-pane iframe").forEach((f) => {
+        try { f.contentDocument.documentElement.classList.toggle("nw-light", light); } catch (err) { /* not loaded */ }
+      });
+      btn.title = label();
+      btn.setAttribute("aria-label", btn.title);
+    });
+    return btn;
+  }
+
   function setupUserBar(headerLeft) {
     const right = document.querySelector("#header-bottom-right");
     const userLink = right && right.querySelector(".user a[href*='/user/']");
-    if (!userLink) return;   // logged out
+    if (!userLink) {   // logged out: just the day/dark toggle
+      const bar = document.createElement("div");
+      bar.className = "nw-user";
+      bar.appendChild(themeButton());
+      headerLeft.appendChild(bar);
+      return;
+    }
 
     const name = userLink.textContent.trim();
     const karma = right.querySelector(".userkarma");
@@ -2765,6 +2806,7 @@
       }
       bar.appendChild(btn);
     });
+    bar.appendChild(themeButton());
 
     const chip = document.createElement("button");
     chip.type = "button";

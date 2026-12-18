@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.24
+// @version      1.5.25
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -873,6 +873,12 @@
     }
     .nw-meta > .expando-button::before { width: 11px; height: 11px; }
 
+    /* Reddit clips the text area; our row reaches outside it (below, right). */
+    .thing.link.nw-meta-ready > .entry,
+    .thing.link.nw-meta-ready > .entry .top-matter {
+      overflow: visible !important;
+    }
+
     /* List cards: the row sits lower, in the empty strip at the bottom of the
        card. "top" moves it without making the card any taller. */
     .thing.link.nw-has-actions .nw-meta {
@@ -885,10 +891,6 @@
        edge, so the names get the same room as on cards without one. The
        title block is at least as tall as the picture, so they never overlap. */
     .thing.link > a.thumbnail:has(img) { width: var(--nw-thumb-size) !important; }
-    .thing.link.nw-meta-ready:has(> a.thumbnail img) > .entry,
-    .thing.link.nw-meta-ready:has(> a.thumbnail img) > .entry .top-matter {
-      overflow: visible !important;
-    }
     .thing.link.nw-meta-ready:has(> a.thumbnail img) > .entry p.title {
       min-height: var(--nw-thumb-size);
     }

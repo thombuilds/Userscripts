@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.19
+// @version      1.5.20
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -21,7 +21,7 @@
  *   2. CSS                 – injected immediately (document-start) so there's no white flash
  *   3. PAGE BEHAVIOR       – runs once the DOM is ready:
  *        3a. subreddit stylesheet removal
- *        3b. post metadata line (subreddit · time · comments) + Save / "⋯" menu
+ *        3b. post metadata line (subreddit · author · time · comments) + Save / "⋯" menu
  *        3c. comment depth colors
  *        3d. click-to-collapse comments
  *        3e. split view (posts list left, opened post right)
@@ -68,7 +68,7 @@
     // Remove each subreddit's custom CSS theme (it would fight our styles).
     disableSubredditStyles: true,
     // Also show the post author in the metadata line under each title.
-    showAuthorInMeta: false,
+    showAuthorInMeta: true,
     // Clicking a comment's header/body collapses it.
     clickToCollapse: true,
     // iPad-style split view: posts list on the left, opened post on the right.
@@ -796,8 +796,9 @@
     /* Our own line, built by JS (section 3b). Until JS runs, Reddit's
        original tagline stays visible as a fallback.
        One flex row that never wraps:
-       [expand] r/sub · 3h · 12 comments ............ [save] [⋯]
-       Only the subreddit name shrinks (with an ellipsis) when space is tight. */
+       [expand] r/sub · u/name · 3h · 12 comments ............ [save] [⋯]
+       Only the names shrink (with an ellipsis) when space is tight, the
+       username first. */
     .nw-meta {
       display: flex;
       align-items: center;
@@ -825,11 +826,17 @@
     .nw-meta > a, .nw-meta > time { color: var(--nw-text-muted) !important; }
     .nw-meta > a:hover { color: var(--nw-accent) !important; }
     .nw-meta > a.subreddit {
-      flex: 0 1 auto;          /* the only item allowed to shrink */
+      flex: 0 1 auto;          /* allowed to shrink */
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       font-weight: 600;
+    }
+    .nw-meta > a.author {
+      flex: 0 4 auto;          /* shrinks before the subreddit name */
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .nw-meta > span.nw-sep { margin: 0 5px !important; color: var(--nw-text-faint); }
     /* Crosspost source: "⇄ r/original" pill (JS 3b) */
@@ -1798,6 +1805,14 @@
       // Also labels the expanded preview (CSS 2.6, .crosspost-preview::before).
       post.style.setProperty("--nw-xpost-from", `"Original post in r/${from}"`);
     }
+    if (CONFIG.showAuthorInMeta && author) {
+      // Links to the poster's profile. Deleted accounts have no link, so no name.
+      const u = author.cloneNode(true);
+      const name = author.textContent.trim();
+      u.textContent = `u/${name}`;
+      u.title = `u/${name}`;              // full name when it's cut short
+      parts.push(u);
+    }
     if (time) {
       const t = time.cloneNode(true);
       // Drop "live-timestamp" so Reddit's timer doesn't rewrite it to "3 hours ago".
@@ -1806,7 +1821,6 @@
       if (short) t.textContent = short;   // full date stays in the hover tooltip
       parts.push(t);
     }
-    if (CONFIG.showAuthorInMeta && author) parts.push(author.cloneNode(true));
     if (comments) {
       const c = comments.cloneNode(true);
       c.textContent = shortComments(comments.textContent);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.20
+// @version      1.5.21
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -872,6 +872,21 @@
       border-radius: 6px;
     }
     .nw-meta > .expando-button::before { width: 11px; height: 11px; }
+
+    /* Cards with a picture: the row runs underneath it, to the card's right
+       edge, so the names get the same room as on cards without one. The
+       title block is at least as tall as the picture, so they never overlap. */
+    .thing.link > a.thumbnail:has(img) { width: var(--nw-thumb-size) !important; }
+    .thing.link.nw-meta-ready:has(> a.thumbnail img) > .entry,
+    .thing.link.nw-meta-ready:has(> a.thumbnail img) > .entry .top-matter {
+      overflow: visible !important;
+    }
+    .thing.link.nw-meta-ready:has(> a.thumbnail img) > .entry p.title {
+      min-height: var(--nw-thumb-size);
+    }
+    .thing.link:has(> a.thumbnail img) .nw-meta {
+      margin-right: calc(-12px - var(--nw-thumb-size));   /* 12px = card gap */
+    }
 
     .thing.link.nw-meta-ready > .entry .tagline { display: none !important; }
     .thing.link.nw-meta-ready .buttons li.first { display: none !important; }

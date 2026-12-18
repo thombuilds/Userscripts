@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.23
+// @version      1.5.24
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -913,7 +913,7 @@
       flex: 0 0 auto;
       gap: 2px;
       margin-left: auto;
-      margin-right: -6px;   /* the dots (not the button's edge) end flush with the thumbnail */
+      margin-right: -5px;   /* the dots (not the button's edge) end flush with the thumbnail */
       padding-left: 8px;
     }
     .nw-act {
@@ -941,8 +941,8 @@
       -webkit-mask: var(--nw-icon) center / contain no-repeat;
       mask: var(--nw-icon) center / contain no-repeat;
     }
+    /* Color only: a hover box would stick out past the thumbnail's edge. */
     .nw-act:hover, .nw-act[aria-expanded="true"] {
-      background: var(--nw-fill);
       color: var(--nw-accent);
     }
     .nw-act:focus-visible { outline: 2px solid var(--nw-accent); outline-offset: 1px; }

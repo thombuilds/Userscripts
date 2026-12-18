@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.22
+// @version      1.5.23
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -873,6 +873,14 @@
     }
     .nw-meta > .expando-button::before { width: 11px; height: 11px; }
 
+    /* List cards: the row sits lower, in the empty strip at the bottom of the
+       card. "top" moves it without making the card any taller. */
+    .thing.link.nw-has-actions .nw-meta {
+      margin-top: 4px;
+      position: relative;
+      top: 8px;
+    }
+
     /* Cards with a picture: the row runs underneath it, to the card's right
        edge, so the names get the same room as on cards without one. The
        title block is at least as tall as the picture, so they never overlap. */
@@ -1074,6 +1082,7 @@
 
     /* Self-text and media expanded inside a card */
     .thing.link .expando { margin: 8px 0 0 !important; }
+    .thing.link.nw-has-actions .expando { margin-top: 16px !important; }  /* clears the lowered row (2.6) */
     .link .usertext-body .md {
       background: transparent !important;
       border: none !important;

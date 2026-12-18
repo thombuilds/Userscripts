@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.0
+// @version      1.6.1
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -2112,6 +2112,9 @@
       font: 600 12px/16px var(--nw-font) !important;
     }
 
+    /* Clicking anywhere on the card shows more / less (JS 3n) */
+    .nw-search-page .search-result:has(.search-expando:not(.nw-fits)) { cursor: pointer; }
+
     /* Linked page, or "search within r/…" under a subreddit */
     .nw-search-page .search-result-footer { margin-top: 6px; line-height: 16px !important; }
     .nw-search-page .search-result-footer .search-result-icon { display: none !important; }
@@ -3698,6 +3701,18 @@
     if (text && text.scrollHeight <= text.clientHeight + 2) text.classList.add("nw-fits");
   }
 
+  // Clicking anywhere on a result (except its links) shows more / less of
+  // its text, by clicking Reddit's own "more" button.
+  function onSearchResultClick(e) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (e.detail > 1) return;                               // double-click = select a word
+    const result = e.target.closest(".search-result");
+    if (!result || e.target.closest("a, button, input, .search-expando-button, .md-spoiler-text")) return;
+    if (String(window.getSelection()).length > 0) return;   // selecting text
+    const more = result.querySelector(".search-expando:not(.nw-fits) + .search-expando-button");
+    if (more) more.click();
+  }
+
   // The search button is hidden, so ticking a filter searches again right away.
   function setupSearchFilters() {
     const form = IS_SEARCH && document.querySelector("form#search");
@@ -3759,6 +3774,7 @@
     setupFavorites();
     if (!IN_PANE) setupHeader();
     setupSearchFilters();
+    if (IS_SEARCH) document.addEventListener("click", onSearchResultClick);
     setupInfiniteScroll();
     if (IN_PANE) document.addEventListener("click", onPaneLinkClick);
     setupArticleReader();

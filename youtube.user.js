@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.18.0
+// @version      1.18.1
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -27,7 +27,6 @@
  *  12. PLAYER              – hide subtitles/AirPlay, force highest quality, trim the settings menu, PiP button
  *  12b. SPONSORBLOCK      – skip sponsor segments (SponsorBlock API), "u" to undo a skip
  *  12c. WATCH LATER       – add/remove Watch later button next to each video's three-dots menu
- *  12d. CHAPTERS          – the chapter name in the player opens a list above the progress bar (code sits before 12c)
  *  13. SHORTS              – hide Shorts everywhere, open /shorts/ links in the normal player
  *  14. GRID LAYOUT         – 5 tiles per row on every YouTube video grid, same as the Podcasts page
  *  14b. CONTINUE WATCHING – row of half-watched videos (from History) at the top of Home
@@ -132,9 +131,6 @@
     // plus the "p" key as a shortcut (ignored while typing in a text field).
     pipButton: true,
     pipKey: "p",
-    // Clicking the chapter name in the player controls opens the chapters in a
-    // list above the progress bar, instead of YouTube's panel outside the player.
-    chapterPopup: true,
     // Press this key on a video to set YouTube's sleep timer (via the gear menu); press again to turn it off.
     // Set sleepKey: "" to turn it off. sleepMinutes must be one of the menu's options.
     sleepKey: "s",
@@ -201,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.18.0"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.18.1"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1195,7 +1191,7 @@
     if (document.getElementById("ytpod-style")) return;
     const style = document.createElement("style");
     style.id = "ytpod-style";
-    style.textContent = CSS + playerCss() + versionCss() + shortsCss() + gridCss() + guideCss() + shelfHoldCss() + cwCss() + chapCss(); // textContent on <style> is fine under Trusted Types
+    style.textContent = CSS + playerCss() + versionCss() + shortsCss() + gridCss() + guideCss() + shelfHoldCss() + cwCss(); // textContent on <style> is fine under Trusted Types
     (document.head || document.documentElement).appendChild(style);
   }
 
@@ -2557,243 +2553,6 @@
     playerToast(video.closest(".html5-video-player") || video.parentElement,
       `Back to ${SB_LABELS[seg.category] || seg.category} · won't skip it again`);
   }, true);
-
-  /* ======================================================================
-   * 12d. CHAPTERS
-   *    Clicking the chapter name in the player controls opens our own list
-   *    inside the player, above the progress bar (so it works in fullscreen
-   *    and theater mode too). Click a chapter to jump there; click elsewhere,
-   *    the chapter name again or Esc to close. If we can't find the video's
-   *    chapters, the click goes through to YouTube's own panel.
-   * ==================================================================== */
-
-  function chapCss() {
-    if (!CONFIG.chapterPopup) return "";
-    return `
-      .ytpod-chap {
-        position: absolute; z-index: 70; box-sizing: border-box; padding: 8px;
-        overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
-        scrollbar-color: rgba(255,255,255,.3) transparent;
-        border-radius: 12px; background: rgba(28,28,28,.8); color: #fff;
-        -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
-        box-shadow: 0 4px 24px rgba(0,0,0,.4);
-        font-family: Roboto, Arial, sans-serif; text-align: left; cursor: default;
-        animation: ytpod-chap-in .15s ease-out;
-      }
-      @keyframes ytpod-chap-in { from { opacity: 0; transform: translateY(8px); } }
-      @media (prefers-reduced-motion: reduce) { .ytpod-chap { animation: none; } }
-      .ytpod-chap-row {
-        display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box;
-        margin: 0; padding: 6px; border: 0; border-radius: 8px; background: none;
-        color: inherit; font: inherit; text-align: left; cursor: pointer;
-      }
-      .ytpod-chap-row:hover { background: rgba(255,255,255,.1); }
-      .ytpod-chap-row.ytpod-now { background: rgba(255,255,255,.16); }
-      .ytpod-chap-row:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-      .ytpod-chap-thumb {
-        position: relative; flex: none; width: 80px; height: 45px; overflow: hidden;
-        border-radius: 6px; background: rgba(255,255,255,.1);
-      }
-      .ytpod-chap-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-      .ytpod-chap-bar {
-        position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: #f03;
-        transform: scaleX(0); transform-origin: left;
-      }
-      .ytpod-chap-text { flex: 1; min-width: 0; }
-      .ytpod-chap-title {
-        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-        font-size: 14px; line-height: 19px; font-weight: 400;
-      }
-      .ytpod-now .ytpod-chap-title { font-weight: 500; }
-      .ytpod-chap-time { margin-top: 2px; font-size: 12px; line-height: 16px; color: rgba(255,255,255,.7); }
-      .ytp-fullscreen .ytpod-chap-title { font-size: 16px; line-height: 21px; }
-      .ytp-fullscreen .ytpod-chap-time { font-size: 13px; }
-      .ytp-fullscreen .ytpod-chap-thumb { width: 96px; height: 54px; }
-      /* While it's open: controls stay, the chapter arrow points up, no tooltip on top of the list. */
-      .ytpod-chap-open .ytp-chrome-bottom { opacity: 1 !important; }
-      .ytpod-chap-open .ytp-chapter-title-chevron { transform: rotate(-90deg); }
-      .ytpod-chap-open .ytp-tooltip { display: none !important; }`;
-  }
-
-  const chap = { el: null, close: null, pass: false, busy: false, cache: { id: "", list: null } };
-
-  /** Watch-page data → [{ title, start, thumb }], or null if it isn't this video's or has none. UNSURE: paths. */
-  function chaptersFrom(data, id) {
-    const dataId = data?.currentVideoEndpoint?.watchEndpoint?.videoId;
-    if (!data || dataId !== id) return null;
-    const bar = data.playerOverlays?.playerOverlayRenderer?.decoratedPlayerBarRenderer
-      ?.decoratedPlayerBarRenderer?.playerBar?.multiMarkersPlayerBarRenderer;
-    const maps = (bar?.markersMap || []).filter((m) => m.value?.chapters?.length);
-    const map = maps.find((m) => m.key === bar.visibleOnLoad?.key) || maps[0];
-    if (!map) return null;
-    const list = map.value.chapters.map((c) => c.chapterRenderer).filter(Boolean).map((c) => ({
-      title: c.title?.simpleText || (c.title?.runs || []).map((x) => x.text).join("") || "Chapter",
-      start: (Number(c.timeRangeStartMillis) || 0) / 1000,
-      thumb: c.thumbnail?.thumbnails?.slice(-1)[0]?.url || "",
-    }));
-    return list.length ? list : null;
-  }
-
-  /** The chapters, if the page already has them (page world only). */
-  function chaptersNow(player, id) {
-    if (chap.cache.id === id) return chap.cache.list;
-    let list = null;
-    try {
-      list = chaptersFrom(player.getWatchNextResponse?.(), id);
-    } catch {
-      /* not available */
-    }
-    list ||= chaptersFrom(document.querySelector("ytd-watch-flexy")?.data, id);
-    if (list) chap.cache = { id, list };
-    return list;
-  }
-
-  function closeChapters() {
-    chap.close?.();
-  }
-
-  function openChapters(player, button, list, id, focus) {
-    closeChapters();
-    const video = player.querySelector("video");
-    if (!video) return;
-    const endOf = (i) => list[i + 1]?.start ?? (Number.isFinite(video.duration) ? video.duration : list[i].start);
-    const lengthText = (sec) => (sec >= 60 ? `${Math.round(sec / 60)} min` : `${Math.round(sec)} sec`);
-
-    const rows = list.map((c, i) => {
-      const bar = h("div", { class: "ytpod-chap-bar" });
-      const length = endOf(i) - c.start;
-      const el = h("button", {
-        class: "ytpod-chap-row", type: "button",
-        onclick: () => {
-          video.currentTime = c.start;
-          closeChapters();
-        },
-      },
-        h("div", { class: "ytpod-chap-thumb" }, c.thumb && h("img", { src: c.thumb, alt: "", loading: "lazy" }), bar),
-        h("div", { class: "ytpod-chap-text" },
-          h("div", { class: "ytpod-chap-title" }, c.title),
-          h("div", { class: "ytpod-chap-time" }, fmtClock(c.start) + (length > 0 ? ` · ${lengthText(length)}` : ""))));
-      return { el, bar };
-    });
-    const panel = h("div", { class: "ytpod-chap", role: "group", "aria-label": "Chapters" }, rows.map((r) => r.el));
-
-    // The player treats clicks and the wheel as its own (pause, fullscreen, scroll); keep ours from it.
-    for (const type of ["click", "dblclick", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"])
-      panel.addEventListener(type, (e) => e.stopPropagation());
-    panel.addEventListener("wheel", (e) => {
-      e.stopPropagation();
-      if (panel.scrollHeight <= panel.clientHeight) e.preventDefault();
-    }, { passive: false });
-    panel.addEventListener("keydown", (e) => {
-      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-      if (step) {
-        e.preventDefault();
-        rows[rows.findIndex((r) => r.el === document.activeElement) + step]?.el.focus();
-      }
-      if (step || e.key === "Enter" || e.key === " ") e.stopPropagation(); // not volume / play-pause
-    });
-
-    /** Above the progress bar, lined up with the chapter name, inside the player. */
-    const place = () => {
-      const p = player.getBoundingClientRect();
-      const bar = (player.querySelector(".ytp-progress-bar-container") || player.querySelector(".ytp-chrome-bottom"))?.getBoundingClientRect();
-      const top = bar?.height ? bar.top : p.bottom - 60;
-      const width = Math.min(player.classList.contains("ytp-fullscreen") ? 440 : 360, p.width - 24);
-      const left = Math.min(Math.max(button.getBoundingClientRect().left - p.left, 12), p.width - width - 12);
-      Object.assign(panel.style, {
-        left: left + "px", width: width + "px", bottom: p.bottom - top + 12 + "px",
-        maxHeight: Math.max(120, Math.min(top - p.top - 24, p.height * 0.65)) + "px",
-      });
-    };
-
-    let now = -1;
-    const update = () => {
-      if (sbCurrentId() !== id) return closeChapters(); // another video started
-      const t = video.currentTime + 0.05;
-      let i = list.length - 1;
-      while (i > 0 && list[i].start > t) i--;
-      if (i !== now) {
-        if (rows[now]) {
-          rows[now].el.classList.remove("ytpod-now");
-          rows[now].el.removeAttribute("aria-current");
-          rows[now].bar.style.transform = "";
-        }
-        now = i;
-        rows[i].el.classList.add("ytpod-now");
-        rows[i].el.setAttribute("aria-current", "true");
-      }
-      const len = endOf(i) - list[i].start;
-      rows[i].bar.style.transform = `scaleX(${len > 0 ? Math.min(1, Math.max(0, (t - list[i].start) / len)) : 0})`;
-    };
-
-    const resize = new ResizeObserver(place);
-    chap.el = panel;
-    chap.close = () => {
-      resize.disconnect();
-      video.removeEventListener("timeupdate", update);
-      const hadFocus = panel.contains(document.activeElement);
-      panel.remove();
-      player.classList.remove("ytpod-chap-open");
-      button.setAttribute("aria-expanded", "false");
-      if (hadFocus) player.focus({ preventScroll: true }); // so YouTube's keys keep working
-      chap.el = chap.close = null;
-    };
-    player.append(panel);
-    player.classList.add("ytpod-chap-open");
-    button.setAttribute("aria-expanded", "true");
-    place();
-    resize.observe(player);
-    video.addEventListener("timeupdate", update);
-    update();
-    const row = rows[now]?.el;
-    if (row) panel.scrollTop = row.offsetTop - (panel.clientHeight - row.offsetHeight) / 2; // current chapter in the middle
-    if (focus) row?.focus({ preventScroll: true });
-  }
-
-  document.addEventListener("click", (e) => {
-    if (!CONFIG.chapterPopup || chap.pass || !(e.target instanceof Element)) return;
-    const button = e.target.closest("#movie_player .ytp-chapter-title");
-    if (!button) {
-      if (!chap.el || chap.el.contains(e.target)) return;
-      closeChapters();
-      // Like YouTube's own menus: a click on the picture only closes the list, it doesn't pause.
-      if (e.target.closest("#movie_player .html5-video-container")) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      return;
-    }
-    const player = button.closest("#movie_player");
-    const id = sbCurrentId();
-    if (!id) return; // YouTube's own panel
-    const list = chaptersNow(player, id);
-    if (!list && chap.cache.id === id) return; // looked before: none
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (chap.el) return closeChapters();
-    const focus = e.detail === 0; // opened from the keyboard
-    if (list) return openChapters(player, button, list, id, focus);
-    // Not on the page (content world): read them from the watch page's HTML.
-    if (chap.busy) return;
-    chap.busy = true;
-    fetchInitialData(`/watch?v=${encodeURIComponent(id)}`).then((data) => chaptersFrom(data, id), () => null).then((found) => {
-      chap.busy = false;
-      if (sbCurrentId() !== id) return;
-      chap.cache = { id, list: found };
-      if (found) return openChapters(player, button, found, id, focus);
-      chap.pass = true;
-      button.click(); // fall back to YouTube's own panel
-      chap.pass = false;
-    });
-  }, true);
-
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !chap.el) return;
-    e.preventDefault();
-    e.stopPropagation();
-    closeChapters();
-  }, true);
-  document.addEventListener("yt-navigate-start", closeChapters);
 
   /* ======================================================================
    * 12c. WATCH LATER

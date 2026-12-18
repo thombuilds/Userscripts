@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.25
+// @version      1.5.26
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -1163,7 +1163,8 @@
 
     /* Vertical vote pill on the left ( ▲ / score / ▼ ). It's Reddit's own
        vote column (.midcol), just restyled, so voting is untouched. */
-    .thing.link .midcol.nw-vote {
+    .thing.link .midcol.nw-vote,
+    .thing.comment > .midcol.nw-vote {
       display: flex !important;
       flex-direction: column !important;
       align-items: center;
@@ -1297,6 +1298,103 @@
 
     /* "load more comments" */
     .morecomments a { color: var(--nw-accent) !important; font-size: 13px !important; }
+
+    /* ---------- 2.9b Comments in a list (profile, saved) -------------- */
+    /* Cards like the posts, but told apart by an accent bar on the left and
+       a "Comment on" label: [label + post title] then [votes] [comment].
+       Only direct children of #siteTable: threads live in .commentarea. */
+    #siteTable > .thing.comment {
+      display: flex !important;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 10px 12px;
+      background: var(--nw-card) !important;
+      border: none !important;
+      border-radius: var(--nw-radius) !important;
+      box-shadow: inset 3px 0 0 var(--nw-accent), var(--nw-shadow);
+      -webkit-backdrop-filter: var(--nw-blur);
+      backdrop-filter: var(--nw-blur);
+      padding: 12px 14px 10px !important;
+      margin: 0 0 10px 0 !important;
+      transition: background 0.15s, box-shadow 0.15s;
+    }
+    #siteTable > .thing.comment:hover {
+      background: var(--nw-card-hover) !important;
+      box-shadow: inset 3px 0 0 var(--nw-accent), var(--nw-shadow-hover);
+    }
+    #siteTable > .thing.comment > .clearleft,
+    #siteTable > .thing.comment > .child:empty { display: none !important; }
+    #siteTable > .thing.comment > .child { order: 3; flex: 0 0 100%; margin: 0 !important; }
+
+    /* "Comment on / Post title / by user in sub" */
+    #siteTable > .thing.comment > .parent {
+      order: 0;
+      flex: 0 0 100%;
+      box-sizing: border-box;
+      margin: 0 !important;
+      padding: 0 0 8px !important;
+      border-bottom: 1px solid var(--nw-separator);
+      color: var(--nw-text-faint) !important;
+      font: 12px/16px var(--nw-font) !important;
+    }
+    #siteTable > .thing.comment > .parent::before {
+      content: "Comment on";
+      display: block;
+      margin-bottom: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      color: var(--nw-accent);
+    }
+    #siteTable > .thing.comment > .parent a {
+      color: var(--nw-text-muted) !important;
+      font-size: 12px !important;
+      font-weight: 500 !important;
+      margin: 0 !important;
+    }
+    #siteTable > .thing.comment > .parent a.title {
+      display: block;
+      margin-bottom: 2px !important;
+      font-size: 14px !important;
+      font-weight: 600 !important;
+      line-height: 1.35 !important;
+    }
+    #siteTable > .thing.comment > .parent a:hover { color: var(--nw-accent) !important; }
+
+    #siteTable > .thing.comment > .entry {
+      order: 1;
+      flex: 1 1 0;
+      min-width: 0;
+      margin: 0 !important;
+      overflow: visible !important;
+    }
+    #siteTable > .thing.comment .md { max-width: none !important; margin: 4px 0 0 !important; }
+    #siteTable > .thing.comment .md > :last-child { margin-bottom: 0 !important; }
+
+    /* The [–] only shows when collapsed (clicking the comment toggles it). */
+    #siteTable > .thing.comment:not(.collapsed) > .entry .tagline .expand { display: none; }
+    #siteTable > .thing.comment.collapsed > .midcol { display: none !important; }
+
+    /* Links on the left, save / report icons at the right end */
+    #siteTable > .thing.comment:not(.collapsed) > .entry .buttons {
+      display: flex !important;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2px 12px;
+      margin: 6px -5px 0 0 !important;
+      padding: 0 !important;
+    }
+    #siteTable > .thing.comment > .entry .buttons li { padding: 0 !important; margin: 0 !important; }
+    #siteTable > .thing.comment > .entry .buttons li:has(> a.nw-icon) { order: 1; }
+    #siteTable > .thing.comment > .entry .buttons li.save-button { margin-left: auto !important; }
+    #siteTable > .thing.comment > .entry .buttons a:not(.nw-icon) {
+      padding: 0 !important;
+      color: var(--nw-text-muted) !important;
+      font-size: 12px !important;
+      font-weight: 500 !important;
+    }
+    #siteTable > .thing.comment > .entry .buttons a:not(.nw-icon):hover { color: var(--nw-accent) !important; }
 
     /* ---------- 2.10 Reply / edit boxes ------------------------------ */
     .usertext-edit textarea, input[type="text"], input[type="password"], input[type="url"] {
@@ -3265,6 +3363,9 @@
     applyRead(root);
     root.querySelectorAll(".thing.link").forEach(buildMeta);
     root.querySelectorAll(".thing.link .buttons a").forEach(iconize);
+    // Comments listed on profile / saved pages: cards (CSS 2.9b)
+    root.querySelectorAll("#siteTable > .thing.comment > .entry .buttons a").forEach(iconize);
+    root.querySelectorAll("#siteTable > .thing.comment > .midcol").forEach((v) => v.classList.add("nw-vote"));
     root.querySelectorAll(".thing.comment").forEach(setDepth);
     root.querySelectorAll(".thing.comment > .entry .tagline a.author").forEach(addDot);
   }

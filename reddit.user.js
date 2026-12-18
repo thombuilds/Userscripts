@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.26
+// @version      1.6.0
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -33,6 +33,7 @@
  *        3k. watching for new content (new posts, "load more comments")
  *        3l. read posts (dimmed in listings)
  *        3m. article reader (linked article shown above the comments in the pane)
+ *        3n. search results page (metadata row, filter pills)
  *
  * Every class name prefixed with "nw-" is ours (nw = Narwhal-ish), so it never
  * clashes with Reddit's own classes.
@@ -148,6 +149,10 @@
       document.documentElement.classList.add("nw-favs-on");
     }
   }
+
+  // Search results have their own markup and styles (CSS 2.18, JS 3n).
+  const IS_SEARCH = /\/search\/?$/i.test(location.pathname);
+  if (IS_SEARCH) document.documentElement.classList.add("nw-search-page");
 
   // Arriving at a post from outside Reddit (Google, another app, a bookmark):
   // go to that subreddit's listing instead and open the post in the right
@@ -1844,6 +1849,280 @@
       font-weight: 500 !important;
     }
     .message .buttons li a:hover { color: var(--nw-accent) !important; }
+
+    /* ---------- 2.18 Search results (/search) ------------------------ */
+    /* Results aren't .thing elements, so they need their own card styles.
+       Markup: .search-result > [a.thumbnail] + div > header, meta, text, link */
+
+    /* Line the results up with the header, which leaves room for favorites */
+    html.nw-search-page.nw-favs-on body > .content {
+      margin-left: max(0px, calc((100vw - var(--nw-fav-width) - var(--nw-feed-width)) / 2)) !important;
+    }
+    .nw-search-page .search-result-group {
+      max-width: none !important;
+      min-width: 0 !important;
+      padding: 0 !important;
+    }
+
+    /* Filters. The header already has the search box, so Reddit's second one
+       is hidden and only its options stay, as pills (JS 3n applies them). */
+    .nw-search-page .searchpane {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: none !important;
+      border: none !important;
+    }
+    .nw-search-page .searchpane > h4 { display: none !important; }
+    .nw-search-page.nw-home-ready #search > input[type="text"],
+    .nw-search-page.nw-home-ready #search > input[type="submit"],
+    .nw-search-page.nw-home-ready #search > .search-submit-button { display: none !important; }
+    .nw-search-page #search {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    .nw-search-page #search label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 !important;
+      padding: 5px 12px 5px 9px;
+      border-radius: 999px;
+      background: var(--nw-fill);
+      color: var(--nw-text-muted);
+      font: 500 13px/18px var(--nw-font);
+      cursor: pointer;
+    }
+    .nw-search-page #search label:hover { color: var(--nw-text); }
+    .nw-search-page #search label:has(input:checked) {
+      background: color-mix(in srgb, var(--nw-accent) 15%, transparent);
+      color: var(--nw-accent);
+    }
+    .nw-search-page #search label input { margin: 0 !important; accent-color: var(--nw-accent); }
+    .nw-search-page #search > p { margin: 0 0 0 4px; font-size: 13px; }
+    .nw-search-page #search > p a { color: var(--nw-text-muted); }
+    .nw-search-page #search > p a:hover { color: var(--nw-accent); }
+    /* "advanced search" help, folded out by Reddit's own link */
+    .nw-search-page #moresearchinfo {
+      order: 1;
+      flex: 0 0 100%;
+      box-sizing: border-box;
+      margin: 0 !important;
+      padding: 12px 14px !important;
+      border: none !important;
+      border-radius: var(--nw-radius);
+      background: var(--nw-card) !important;
+      color: var(--nw-text-muted) !important;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .nw-search-page #moresearchinfo dt { color: var(--nw-text) !important; }
+    .nw-search-page .searchfacets {
+      min-width: 0 !important;
+      max-width: none !important;
+      margin: 12px 0 0 !important;
+      background: var(--nw-card) !important;
+      border: none !important;
+      border-radius: var(--nw-radius);
+      color: var(--nw-text-muted);
+    }
+
+    /* "POSTS ............ sorted by [relevance ▾]  links from [all time ▾]" */
+    .nw-search-page .search-result-group-header {
+      position: relative;
+      z-index: 5;                 /* open menus go over the cards below */
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 14px;
+      margin: 18px 0 10px !important;
+      padding: 0 4px !important;
+      border: none !important;
+    }
+    .nw-search-page .search-header-label {
+      color: var(--nw-text-muted);
+      font: 600 12px/18px var(--nw-font) !important;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .nw-search-page .search-header-menus {
+      float: none !important;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      margin-left: auto;
+    }
+    .nw-search-page .search-menu { margin: 0 !important; }
+    .nw-search-page .search-menu .dropdown-title {
+      color: var(--nw-text-muted) !important;
+      font: 500 13px/18px var(--nw-font) !important;
+    }
+    .nw-search-page .search-menu .dropdown .selected {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin: 0 !important;
+      padding: 3px 10px !important;
+      border-radius: 999px;
+      background: var(--nw-fill) !important;
+      color: var(--nw-text) !important;
+      font: 600 13px/18px var(--nw-font) !important;
+      text-decoration: none !important;
+      cursor: pointer;
+    }
+    .nw-search-page .search-menu .dropdown .selected:hover { color: var(--nw-accent) !important; }
+    .nw-search-page .search-menu .dropdown .selected::after {
+      content: "";
+      width: 11px;
+      height: 11px;
+      background-color: currentColor;
+      opacity: 0.6;
+      -webkit-mask: ${ICONS.chevron} center / contain no-repeat;
+      mask: ${ICONS.chevron} center / contain no-repeat;
+    }
+
+    /* Cards: [title, meta, text] [thumbnail], like the posts (2.5) */
+    .nw-search-page .search-result {
+      display: flex !important;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 12px;
+      margin: 0 0 10px !important;
+      padding: 12px 14px !important;
+      background: var(--nw-card);
+      border-radius: var(--nw-radius);
+      box-shadow: var(--nw-shadow);
+      -webkit-backdrop-filter: var(--nw-blur);
+      backdrop-filter: var(--nw-blur);
+      transition: background 0.15s, box-shadow 0.15s, opacity 0.15s;
+    }
+    .nw-search-page .search-result:hover {
+      background: var(--nw-card-hover);
+      box-shadow: var(--nw-shadow-hover);
+    }
+    .nw-search-page .search-result-link > div { order: 1; flex: 1 1 0 !important; min-width: 0; }
+    .nw-search-page .search-result-subreddit { display: block !important; }
+    .nw-search-page .search-result > .thumbnail {
+      order: 2;
+      position: relative;
+      flex: 0 0 var(--nw-thumb-size) !important;
+      float: none !important;
+      width: var(--nw-thumb-size) !important;
+      margin: 0 !important;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .nw-search-page .search-result > .thumbnail img {
+      display: block;
+      width: 100% !important;
+      height: var(--nw-thumb-size) !important;
+      object-fit: cover;
+    }
+    .nw-search-page .search-result > .thumbnail:is(.self, .default) { display: none !important; }
+
+    .nw-search-page .search-result-header { line-height: 1.3 !important; }
+    .nw-search-page .search-result a.search-title {
+      margin: 0 6px 0 0 !important;
+      color: var(--nw-text) !important;
+      font-size: 16px !important;
+      font-weight: 600 !important;
+      line-height: 1.3 !important;
+      overflow-wrap: anywhere;
+    }
+    .nw-search-page .search-result a.search-title:hover { color: var(--nw-accent) !important; }
+    .nw-search-page .search-result mark {     /* the words you searched for */
+      background: none !important;
+      color: inherit !important;
+      font-weight: 700;
+    }
+    .nw-search-page .search-result .linkflairlabel {
+      font-size: 12px !important;
+      vertical-align: middle !important;
+    }
+    .nw-search-page .search-result.nw-read { opacity: 0.6; }
+    .nw-search-page .search-result.nw-read:hover { opacity: 1; }
+    .nw-search-page .search-result.nw-read a.search-title { color: var(--nw-visited) !important; }
+
+    /* Metadata row (JS 3n); Reddit's own stays if ours couldn't be built */
+    .nw-search-page .nw-meta { margin-top: 4px; }
+    .nw-search-page .nw-meta > * { flex-shrink: 0; }
+    .nw-search-page .nw-meta > a { font-weight: 400 !important; }
+    .nw-search-page .nw-meta > a.subreddit { flex-shrink: 1; font-weight: 600 !important; }
+    .nw-search-page .nw-meta > a.author { flex-shrink: 4; }
+    .nw-search-page .nw-meta > .stamp { margin: 0 6px 0 0 !important; }
+    .nw-search-page .nw-meta-ready .search-result-meta { display: none !important; }
+    .nw-search-page .search-result-meta,
+    .nw-search-page .search-result-meta a:not(.option) {
+      color: var(--nw-text-muted) !important;
+      font-size: 12px !important;
+    }
+    .nw-search-page .search-result-subreddit .search-result-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 6px;
+      margin-top: 6px;
+    }
+    .nw-search-page .search-subscribe-button { margin: 0 4px 0 0 !important; }
+    .nw-search-page .search-subscribe-button .option.active {
+      width: auto !important;
+      padding: 4px 12px !important;
+      border: none !important;
+      border-radius: 999px !important;
+      background: var(--nw-accent) !important;
+      color: #fff !important;
+      font: 600 12px/16px var(--nw-font) !important;
+      text-transform: capitalize;
+    }
+    .nw-search-page .search-subscribe-button .option.active.remove {
+      background: var(--nw-fill) !important;
+      color: var(--nw-text-muted) !important;
+    }
+
+    /* Text preview: three lines that fade out (Reddit fades to white) */
+    .nw-search-page .search-result-body {
+      margin-top: 8px;
+      padding: 0 !important;
+      color: var(--nw-text-muted) !important;
+      font-size: 14px !important;
+      line-height: 20px !important;
+      overflow-wrap: anywhere;
+    }
+    .nw-search-page .search-result-body .md {
+      max-width: none !important;
+      color: inherit !important;
+      font-size: inherit !important;
+      line-height: inherit !important;
+    }
+    .nw-search-page .search-result-body .md > :last-child { margin-bottom: 0 !important; }
+    .nw-search-page .search-expando::before { display: none !important; }
+    .nw-search-page .search-expando.collapsed { max-height: 68px; }   /* 8px gap + 3 lines */
+    .nw-search-page .search-expando.collapsed:not(.nw-fits) {
+      -webkit-mask-image: linear-gradient(black 40%, transparent);
+      mask-image: linear-gradient(black 40%, transparent);
+    }
+    .nw-search-page .search-expando.nw-fits + .search-expando-button { display: none; }
+    .nw-search-page .search-expando-button {
+      display: inline-block;
+      margin-top: 4px;
+      color: var(--nw-accent) !important;
+      font: 600 12px/16px var(--nw-font) !important;
+    }
+
+    /* Linked page, or "search within r/…" under a subreddit */
+    .nw-search-page .search-result-footer { margin-top: 6px; line-height: 16px !important; }
+    .nw-search-page .search-result-footer .search-result-icon { display: none !important; }
+    .nw-search-page .search-result-footer a.search-link {
+      margin: 0 !important;
+      color: var(--nw-text-faint) !important;
+      font-size: 12px !important;
+    }
+    .nw-search-page .search-result-footer a.search-link:hover { color: var(--nw-accent) !important; }
+    .nw-search-page .search-result-group footer .info,
+    .nw-search-page .search-result-group .nav-buttons { color: var(--nw-text-muted) !important; }
   `;
 
   // Inject immediately. At document-start <head> may not exist yet,
@@ -2774,6 +3053,14 @@
 
     const sub = currentSubreddit();
     const pagename = headerLeft.querySelector(".pagename");
+    if (IS_SEARCH && pagename) {
+      // ": search results - query" after the name: the search box shows it already.
+      if (pagename.querySelector("a")) {
+        [...pagename.childNodes].forEach((n) => { if (n.nodeType === Node.TEXT_NODE) n.remove(); });
+      } else {
+        pagename.textContent = "Search results";
+      }
+    }
     if (sub && pagename) {
       pagename.classList.add("nw-sub-title");
       const avatar = document.createElement("span");
@@ -3114,7 +3401,7 @@
   // Tag read posts in listings (not on a post's own page).
   function applyRead(root) {
     if (!CONFIG.markRead || document.body.classList.contains("comments-page")) return;
-    root.querySelectorAll(".thing.link[data-fullname]").forEach((post) => {
+    root.querySelectorAll(".thing.link[data-fullname], .search-result-link[data-fullname]").forEach((post) => {
       const read = Object.prototype.hasOwnProperty.call(readPosts, post.dataset.fullname);
       if (read !== post.classList.contains("nw-read")) post.classList.toggle("nw-read", read);
     });
@@ -3131,8 +3418,8 @@
     // Clicking (or middle-clicking) a post's title, thumbnail or comments link.
     const onOpen = (e) => {
       if (e.type === "auxclick" && e.button !== 1) return;
-      const a = e.target.closest && e.target.closest("a.title, a.thumbnail, a.comments");
-      const post = a && a.closest(".thing.link[data-fullname]");
+      const a = e.target.closest && e.target.closest("a.title, a.thumbnail, a.comments, a.search-title, a.search-comments");
+      const post = a && a.closest(".thing.link[data-fullname], .search-result-link[data-fullname]");
       if (post) markRead(post.dataset.fullname);
     };
     document.addEventListener("click", onOpen, true);
@@ -3358,10 +3645,73 @@
     }
   }
 
+  /* ---------- 3n. Search results page ------------------------------- */
+  // Same metadata row as the post cards, plus the score (results have no
+  // vote column):  r/subreddit · u/name · 3h · 77 points · 61 comments
+  function buildSearchResult(result) {
+    if (result.classList.contains("nw-meta-ready")) return;
+    const old = result.querySelector(".search-result-meta");
+    if (!old) return;
+
+    const copy = (selector, className, text) => {
+      const el = old.querySelector(selector);
+      if (!el) return null;
+      const c = el.cloneNode(true);
+      c.removeAttribute("id");
+      c.className = className;   // also drops "live-timestamp", see buildMeta
+      const t = text(el);
+      if (t) c.textContent = t;
+      return c;
+    };
+    const parts = [
+      copy("a.search-subreddit-link", "subreddit may-blank", (el) => {
+        const m = el.pathname.match(/^\/r\/([^/]+)/i);
+        return m && `r/${m[1]}`;
+      }),
+      copy(".search-author a.author", "author may-blank", (el) => `u/${el.textContent.trim()}`),
+      copy(".search-time time", "", (el) => shortTime(el.getAttribute("datetime"))),
+      copy(".search-score", "nw-score", (el) => {
+        const n = Number(el.textContent.replace(/[^\d-]/g, ""));
+        return `${shortCount(n)} ${n === 1 ? "point" : "points"}`;
+      }),
+      copy("a.search-comments", "search-comments may-blank", (el) => shortComments(el.textContent)),
+    ].filter(Boolean);
+    if (!parts.length) return;
+
+    const meta = document.createElement("div");
+    meta.className = "nw-meta";
+    old.querySelectorAll(".stamp").forEach((stamp) => meta.appendChild(stamp.cloneNode(true))); // NSFW…
+    parts.forEach((node, i) => {
+      if (i > 0) {
+        const sep = document.createElement("span");
+        sep.className = "nw-sep";
+        sep.textContent = "·";
+        meta.appendChild(sep);
+      }
+      meta.appendChild(node);
+    });
+    old.after(meta);
+    result.classList.add("nw-meta-ready"); // CSS now hides the original row
+
+    // Text that fits in the preview needs no fade and no "more".
+    const text = result.querySelector(".search-expando.collapsed");
+    if (text && text.scrollHeight <= text.clientHeight + 2) text.classList.add("nw-fits");
+  }
+
+  // The search button is hidden, so ticking a filter searches again right away.
+  function setupSearchFilters() {
+    const form = IS_SEARCH && document.querySelector("form#search");
+    if (!form) return;
+    form.addEventListener("change", (e) => {
+      if (e.target.matches('input[type="checkbox"]')) form.submit();
+    });
+  }
+
   /* ---------- 3k. Process the page + watch for new content ----------- */
   function process(root) {
     applyRead(root);
     root.querySelectorAll(".thing.link").forEach(buildMeta);
+    root.querySelectorAll(".search-result-link").forEach(buildSearchResult);
     root.querySelectorAll(".thing.link .buttons a").forEach(iconize);
     // Comments listed on profile / saved pages: cards (CSS 2.9b)
     root.querySelectorAll("#siteTable > .thing.comment > .entry .buttons a").forEach(iconize);
@@ -3408,6 +3758,7 @@
     setupSplitView();
     setupFavorites();
     if (!IN_PANE) setupHeader();
+    setupSearchFilters();
     setupInfiniteScroll();
     if (IN_PANE) document.addEventListener("click", onPaneLinkClick);
     setupArticleReader();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.5.21
+// @version      1.5.22
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -804,7 +804,7 @@
       align-items: center;
       flex-wrap: nowrap;
       min-width: 0;
-      margin: 4px 0 0;
+      margin: 8px 0 0;
       padding: 0;
       font-size: 12px;
       line-height: 16px;
@@ -905,6 +905,7 @@
       flex: 0 0 auto;
       gap: 2px;
       margin-left: auto;
+      margin-right: -6px;   /* the dots (not the button's edge) end flush with the thumbnail */
       padding-left: 8px;
     }
     .nw-act {

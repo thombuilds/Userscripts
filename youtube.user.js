@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.17.22
+// @version      1.17.23
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -166,8 +166,8 @@
     // Subscriptions entry below Podcasts stays).
     // "You" = Your channel, Liked videos, Your videos…; "Report history" is the
     // section with just that entry. (Watch later, History and Playlists are
-    // shown below Podcasts instead.)
-    hideGuideSections: ["Subscriptions", "You", "Explore", "More from YouTube", "Report history"],
+    // shown below Podcasts instead.) "More" = the fold-out with Premium, Music, Gaming…
+    hideGuideSections: ["Subscriptions", "You", "Explore", "More from YouTube", "Report history", "More"],
     // The links under the sidebar (About, Press, Copyright… © Google LLC).
     hideGuideFooter: true,
 
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.17.22"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.17.23"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -2835,7 +2835,10 @@
    * Sidebar sections listed in CONFIG.hideGuideSections.
    * CSS (from the first paint, so they never flash): recognized by the links
    * inside them, for the three default sections. JS (below): by heading text,
-   * for anything else you list. Never the section holding our Podcasts entry.
+   * for anything else you list. Never the section holding Home / our Podcasts entry.
+   * Since Dec 2026 YouTube puts You, Subscriptions and More as fold-outs
+   * (ytd-guide-collapsible-section-entry-renderer) inside Home's own section, so
+   * those are hidden one by one, by their heading link's title.
    * UNSURE: links and element names.
    */
   const GUIDE_SECTION_LINKS = {
@@ -2856,17 +2859,20 @@
     // UNSURE: footer id.
     if (CONFIG.hideGuideFooter) wl += `
       ytd-guide-renderer #footer { display: none !important; }`;
+    const foldouts = (CONFIG.hideGuideSections || []).map((t) => `:has(#header-entry a[title=${JSON.stringify(t)} i])`);
+    if (foldouts.length) wl += `
+      ytd-guide-collapsible-section-entry-renderer:is(${foldouts.join(", ")}) { display: none !important; }`;
     if (!sels.length) return wl;
     return wl + `
-      ytd-guide-section-renderer:not(:has(#ytpod-guide-entry)):is(${sels.map((x) => `:has(${x})`).join(", ")}) { display: none !important; }`;
+      ytd-guide-section-renderer:not(:has(#ytpod-guide-entry, a[href="/"])):is(${sels.map((x) => `:has(${x})`).join(", ")}) { display: none !important; }`;
   }
 
   function hideGuideSections() {
     const titles = (CONFIG.hideGuideSections || []).map((t) => t.toLowerCase());
     if (!titles.length) return;
     const clean = (t) => (t || "").replace(/\s+/g, " ").trim().toLowerCase();
-    for (const sec of document.querySelectorAll("ytd-guide-section-renderer")) {
-      if (sec.classList.contains("ytpod-hide") || sec.querySelector("#ytpod-guide-entry")) continue;
+    for (const sec of document.querySelectorAll("ytd-guide-section-renderer, ytd-guide-collapsible-section-entry-renderer")) {
+      if (sec.classList.contains("ytpod-hide") || sec.querySelector('#ytpod-guide-entry, a[href="/"]')) continue;
       // The heading may hold extra text (a tooltip, the ">" icon's label), so
       // check each likely title element and link title on its own.
       const candidates = [...sec.querySelectorAll("#guide-section-title, #header-entry .title, #header-entry yt-formatted-string, #header-entry a, h3")];

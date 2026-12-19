@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.18.1
+// @version      1.18.2
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.18.1"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.18.2"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1687,58 +1687,69 @@
     const url = `/watch?v=${encodeURIComponent(v.id)}`;
     reopenUntil = 0;
     closePodcasts({ restoreScroll: false });
-    if (spaNavigate(url, v.id)) {
-      // If YouTube ignored our event, do a normal page load instead.
-      setTimeout(() => {
-        if (!location.href.includes(v.id)) location.href = url;
-      }, 1500);
-    } else {
-      location.href = url;
-    }
+    spaNavigate(url, v.id);
   }
 
   /**
-   * Ask YouTube's SPA router to open a video (no full reload). Only works in the
-   * page world. UNSURE: event shape; this is what yt-simple-endpoint fires.
+   * Open a video through YouTube's SPA router (no full reload) if possible.
+   * UNSURE: event shape; this is what yt-simple-endpoint fires.
    */
   function spaNavigate(url, videoId) {
-    return spaNavigateTo({
+    spaNavigateTo(url, {
       commandMetadata: { webCommandMetadata: { url, webPageType: "WEB_PAGE_TYPE_WATCH", rootVe: 3832 } },
       watchEndpoint: { videoId },
     });
   }
 
-  function spaNavigateTo(endpoint) {
+  /**
+   * Navigate inside YouTube's SPA; a normal page load if that isn't possible
+   * (content world) or YouTube ignores our event. Once any navigation has
+   * started, the fallback is off: the page may just be slow, or you clicked
+   * something else meanwhile.
+   */
+  function spaNavigateTo(url, endpoint) {
     const app = document.querySelector("ytd-app");
-    if (!app || !inPageWorld()) return false;
+    if (!app || !inPageWorld()) {
+      location.href = url;
+      return;
+    }
+    const before = location.href;
+    let started = false;
+    const onStart = () => { started = true; };
+    document.addEventListener("yt-navigate-start", onStart);
+    window.addEventListener("popstate", onStart);
+    const finish = () => {
+      document.removeEventListener("yt-navigate-start", onStart);
+      window.removeEventListener("popstate", onStart);
+      if (!started && location.href === before && location.pathname + location.search !== url) location.href = url;
+    };
     try {
       app.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));
-      return true;
+      setTimeout(finish, 1500);
     } catch {
-      return false;
+      finish();
     }
   }
 
   /** Our link entries (LINK_ENTRIES): open the page in the SPA if possible. */
   function openLinkEntry(id) {
     const { url, browseId, webPageType, rootVe } = LINK_ENTRIES.find((e) => e.id === id);
-    const ok = spaNavigateTo({
+    spaNavigateTo(url, {
       commandMetadata: { webCommandMetadata: { url, webPageType, rootVe } },
       browseEndpoint: { browseId },
     });
-    if (!ok) location.href = url;
-    else setTimeout(() => {
-      if (location.pathname + location.search !== url) location.href = url;
-    }, 1500);
   }
 
-  function onHistoryChange() {
+  function onHistoryChange(e) {
     if (location.hash === HASH) {
       reopenUntil = Date.now() + 4000;
       openPodcasts({ push: false });
-    } else if (state.open) {
-      closePodcasts();
+      return;
     }
+    // You went on to another page: don't re-open ours there. Only on popstate:
+    // a late hashchange can also mean YouTube itself dropped the hash.
+    if (e.type === "popstate") reopenUntil = 0;
+    if (state.open) closePodcasts();
   }
   window.addEventListener("popstate", onHistoryChange);
   window.addEventListener("hashchange", onHistoryChange);
@@ -1749,6 +1760,7 @@
   });
   document.addEventListener("yt-navigate-finish", () => {
     redirectShorts();
+    syncSideWheel();
     if (location.pathname === "/") loadContinueWatching();
     ensureGuideEntries();
     if (location.pathname.startsWith("/watch")) applyHighestQuality();
@@ -1955,16 +1967,17 @@
    * This deliberately doesn't depend on the menu's class names: the newer
    * player changed them and the class-based version silently did nothing.
    * Instead:
-   *   1. Find every menu item on the page (ARIA roles, plus .ytp-menuitem).
+   *   1. Find every menu item inside a player (ARIA roles, plus .ytp-menuitem).
    *   2. The ones labelled like a keep entry ("Quality", "Sleep timer") are anchors.
    *   3. From an anchor, walk up to the first ancestor holding 3+ menu items:
    *      that's the main settings list.
    *   4. Hide every item in that list whose label doesn't start with a keep entry.
    * Submenus are safe: no item in the quality list, the sleep-timer options or
    * the speed list is labelled "Quality" or "Sleep timer", so none becomes an
-   * anchor. Other menus on the page (the ⋮ menus) have no such items either.
+   * anchor.
    */
   const MENU_ITEM_SEL = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], .ytp-menuitem';
+  const PLAYER_MENU_ITEM_SEL = `:is(.html5-video-player, #movie_player) :is(${MENU_ITEM_SEL})`;
 
   function menuLabel(item) {
     const label = item.querySelector(".ytp-menuitem-label") || item;
@@ -1987,7 +2000,7 @@
     if (!keep.length) return;
     const isKept = (item) => keep.some((k) => menuLabel(item).startsWith(k));
     const lists = new Set();
-    for (const item of document.querySelectorAll(MENU_ITEM_SEL)) {
+    for (const item of document.querySelectorAll(PLAYER_MENU_ITEM_SEL)) {
       if (!isKept(item) || item.parentElement?.closest(MENU_ITEM_SEL)) continue;
       let list = item.parentElement;
       while (list && list !== document.body && list.querySelectorAll(MENU_ITEM_SEL).length < 3) list = list.parentElement;
@@ -2093,13 +2106,16 @@
   const scheduleMenuFilter = () => {
     if (!menuRaf) menuRaf = requestAnimationFrame(() => { menuRaf = 0; filterSettingsMenus(); });
   };
+  let menuLoopRaf = 0;
+  let menuLoopUntil = 0;
+  function menuLoop() {
+    menuLoopRaf = Date.now() < menuLoopUntil ? requestAnimationFrame(menuLoop) : 0;
+    filterSettingsMenus();
+  }
   document.addEventListener("click", (e) => {
     if (!(e.target instanceof Element) || !e.target.closest(".html5-video-player, #movie_player")) return;
-    const until = Date.now() + 1500;
-    (function loop() {
-      filterSettingsMenus();
-      if (Date.now() < until) requestAnimationFrame(loop);
-    })();
+    menuLoopUntil = Date.now() + 1500; // another click just extends the running loop
+    if (!menuLoopRaf) menuLoop();
   }, true);
 
   const isElement = (n) => n.nodeType === Node.ELEMENT_NODE;
@@ -2207,6 +2223,7 @@
   document.addEventListener("keydown", (e) => {
     if (!CONFIG.pipButton || !CONFIG.pipKey) return;
     if (e.key.toLowerCase() !== CONFIG.pipKey.toLowerCase() || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.shiftKey || e.repeat) return; // Shift+P is YouTube's "previous video in playlist"
     const t = e.target;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     const video = document.querySelector("#movie_player video") || document.querySelector(".html5-video-player video");
@@ -2305,19 +2322,30 @@
    * Scrollable sidebar, part 2. Hovering a thumbnail puts YouTube's preview
    * player on top of it; that overlay lives outside the sidebar, so the wheel
    * scrolled the (sticky) page instead of the list. Any wheel over the
-   * sidebar's area that didn't start inside it is passed to the sidebar.
+   * sidebar's area that didn't start inside it is passed to the sidebar,
+   * except over YouTube's popups (notifications, menus, dialogs). Attached on
+   * watch pages only: a non-passive wheel listener can slow down scrolling.
+   * UNSURE: popup element names.
    */
-  document.addEventListener("wheel", (e) => {
+  const SIDE_POPUPS = "ytd-popup-container, tp-yt-iron-dropdown, tp-yt-paper-dialog, ytd-masthead";
+  function onSideWheel(e) {
     if (!CONFIG.scrollableSidebar || e.ctrlKey || !location.pathname.startsWith("/watch") || state.open) return;
     const side = document.querySelector("ytd-watch-flexy[is-two-columns_] #secondary");
     if (!side || !(e.target instanceof Element) || side.contains(e.target)) return; // inside: native scrolling works
     if (e.target.closest(".ytp-popup, .ytp-settings-menu")) return; // player menus scroll themselves
+    if (e.target.closest(SIDE_POPUPS) && !e.target.closest("ytd-video-preview, #video-preview")) return;
     const r = side.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? side.clientHeight : 1;
     e.preventDefault();
     side.scrollBy(e.deltaX * unit, e.deltaY * unit);
-  }, { capture: true, passive: false });
+  }
+  /** Attach / detach it for the current page (adding the same listener twice does nothing). */
+  function syncSideWheel() {
+    if (CONFIG.scrollableSidebar && location.pathname.startsWith("/watch"))
+      document.addEventListener("wheel", onSideWheel, { capture: true, passive: false });
+    else document.removeEventListener("wheel", onSideWheel, true);
+  }
 
   /*
    * Part 3. That preview is placed where the thumbnail was and doesn't follow
@@ -2465,13 +2493,23 @@
     sb.userInside = "";
     clearTimeout(sb.timer);
     if (sbIsLive(video)) return;
+    sbLoad(video, id);
+  }
+
+  /** Fetch the segments; if that fails, try again after 5, 10 and 15 s. */
+  function sbLoad(video, id, attempt = 1) {
     sbSegments(id).then((segs) => {
       if (sb.videoId !== id) return; // moved on meanwhile
       sb.segments = segs;
       // Always printed (one line per video), so you can see it's working.
       console.info(`[YT Tweaks] SponsorBlock: ${segs.length} segment${segs.length === 1 ? "" : "s"} to skip in ${id}`);
       sbCheck(video);
-    }, () => {});
+    }, () => {
+      if (attempt > 3) return;
+      setTimeout(() => {
+        if (sb.videoId === id) sbLoad(video, id, attempt + 1);
+      }, attempt * 5000);
+    });
   }
 
   /** Listen to one <video> element (YouTube usually keeps the same one across videos). */
@@ -2564,7 +2602,8 @@
    *    tile / menu selectors in WL_TILES and WL_MENUS.
    * ==================================================================== */
 
-  const wl = { ids: new Set(), loadedAt: 0, loading: null, busy: new Set() };
+  const wl = { ids: new Set(), loadedAt: 0, loading: null, busy: new Set(),
+    changed: new Map() }; // id → added? for your clicks while the list is loading
   const wlRefreshMs = 2 * 60 * 1000;
 
   function wlCollectIds(data, ids) {
@@ -2583,10 +2622,16 @@
   function wlLoad(force = false) {
     if (wl.loading) return wl.loading;
     if (!force && wl.loadedAt && Date.now() - wl.loadedAt < wlRefreshMs) return Promise.resolve();
+    wl.changed.clear();
     wl.loading = (async () => {
       const ids = new Set();
       let token = wlCollectIds(await fetchInitialData("/playlist?list=WL"), ids);
       for (let page = 0; token && page < 30; page++) token = wlCollectIds(await fetchContinuation(token), ids);
+      // The pages may have been fetched before a click made meanwhile: your click wins.
+      for (const [id, added] of wl.changed) {
+        if (added) ids.add(id);
+        else ids.delete(id);
+      }
       wl.ids = ids;
       wl.loadedAt = Date.now();
       syncWlButtons();
@@ -2641,6 +2686,7 @@
       if (res?.status && res.status !== "STATUS_SUCCEEDED") throw new Error(res.status);
       if (add) wl.ids.add(id);
       else wl.ids.delete(id);
+      if (wl.loading) wl.changed.set(id, add);
       if (!quiet) toast(add ? "Saved to Watch later" : "Removed from Watch later", () => toggleWatchLater(id, { quiet: true }));
     } catch (err) {
       console.warn("[YT Tweaks] Watch later:", err);
@@ -2681,11 +2727,11 @@
     let any = false;
     let added = false;
     for (const tile of document.querySelectorAll(WL_TILES)) {
+      if (tile.querySelector(".ytpod-wl")) { any = true; continue; } // has its button: the usual case, so checked first
       if (tile.parentElement?.closest(WL_TILES)) continue; // a renderer wrapping a lockup: use the inner one
       const a = tile.querySelector('a[href*="/watch?v="]');
       if (!a || !wlVideoId(a)) continue;
       any = true;
-      if (tile.querySelector(".ytpod-wl")) continue;
       if (tile.matches(".ytpod-tile")) {
         const actions = tile.querySelector(".ytpod-actions");
         if (!actions) continue;
@@ -2771,8 +2817,14 @@
     const sel = "yt-chip-cloud-chip-renderer, chip-shape, yt-tab-shape, tp-yt-paper-tab, ytd-search-filter-renderer, " +
       "ytd-guide-entry-renderer, ytd-mini-guide-entry-renderer";
     for (const el of document.querySelectorAll(sel)) {
-      if (el.classList.contains("ytpod-hide")) continue;
-      if ((el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase() === label) el.classList.add("ytpod-hide");
+      const text = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (text === label) {
+        el.classList.add("ytpod-hide");
+        el.dataset.ytpodShorts = "1";
+      } else if (text && el.dataset.ytpodShorts) { // YouTube reused it for something else
+        el.classList.remove("ytpod-hide");
+        delete el.dataset.ytpodShorts;
+      }
     }
   }
 
@@ -2781,7 +2833,7 @@
    * On Subscriptions, CSS (shelfHoldCss) keeps every shelf hidden until this
    * has checked it, so "Most relevant" never flashes. A shelf whose heading
    * hasn't rendered yet stays held; one with no heading at all is let through
-   * after 2 s.
+   * after 2 s. Checked again every time, as YouTube may reuse a shelf.
    */
   function hideShelvesByTitle() {
     if (!CONFIG.hideShelves.length) return;
@@ -2789,11 +2841,16 @@
     const now = Date.now();
     let pending = false;
     for (const sec of document.querySelectorAll("ytd-rich-section-renderer, ytd-shelf-renderer")) {
-      if (sec.classList.contains("ytpod-hide") || sec.dataset.ytpodShelf) continue;
       const heading = sec.querySelector("#title, h2, [role='heading']");
       const text = heading && (heading.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-      if (text && titles.includes(text)) sec.classList.add("ytpod-hide");
-      else if (text || now - (sec.ytpodSeen ||= now) > 2000) sec.dataset.ytpodShelf = "ok";
+      const hidden = sec.classList.contains("ytpod-hide");
+      if (text ? titles.includes(text) : hidden) {
+        if (!hidden) sec.classList.add("ytpod-hide");
+        continue;
+      }
+      if (hidden) sec.classList.remove("ytpod-hide");
+      if (sec.dataset.ytpodShelf) continue;
+      if (text || now - (sec.ytpodSeen ||= now) > 2000) sec.dataset.ytpodShelf = "ok";
       else pending = true;
     }
     if (pending) setTimeout(scheduleTick, 2100); // let a heading-less shelf through even if nothing else changes
@@ -2810,8 +2867,14 @@
     const minYears = CONFIG.homeHideOlderThanYears;
     if (!minYears) return;
     for (const tile of document.querySelectorAll('ytd-browse[page-subtype="home"] ytd-rich-item-renderer')) {
+      if (tile.closest("#ytpod-cw")) continue; // Continue watching: any age is fine
       const href = tile.querySelector('a[href*="/watch?v="]')?.getAttribute("href") || "";
-      if (!href || tile.dataset.ytpodAge === href) continue;
+      if (href && tile.dataset.ytpodAge === href) continue;
+      if (tile.dataset.ytpodAge) { // reused for something else: forget the old verdict
+        delete tile.dataset.ytpodAge;
+        hideEl(tile, false);
+      }
+      if (!href) continue;
       let age = null; // null = no upload time rendered yet (or none: mixes, live)
       for (const el of tile.querySelectorAll("span, yt-formatted-string")) {
         if (el.closest("#video-title, h3")) continue;
@@ -3035,7 +3098,7 @@
     items: Array.isArray(cwSaved) ? cwSaved : [],
     raw: new Map(Object.entries(store.get("cwRaw", {}) || {})),
     known: Array.isArray(cwSaved), // a list (saved or fetched) is there to draw
-    fetchedAt: 0, loading: false, el: null, grid: null, sig: "", holdSince: 0, native: null, drawnAt: 0,
+    fetchedAt: 0, failures: 0, loading: false, el: null, grid: null, sig: "", holdSince: 0, native: null, drawnAt: 0,
     stage: null, stageAt: 0, // refreshed tiles drawing out of sight, swapped in once filled
   };
   const cwHoldMs = 2500;
@@ -3058,13 +3121,15 @@
         .filter((v) => !store.get("cwHidden", []).includes(v.id))
         .slice(0, CONFIG.continueWatchingMax);
       cw.fetchedAt = Date.now();
+      cw.failures = 0;
       cw.known = true;
       cw.raw = new Map(cw.items.filter((v) => raw.has(v.id)).map((v) => [v.id, raw.get(v.id)]));
       store.set("cw", cw.items);
       store.set("cwRaw", Object.fromEntries(cw.raw));
     } catch (e) {
       console.warn("[YT Tweaks] Continue watching:", e);
-      cw.fetchedAt = Date.now() - 50000; // retry in ~10 s, not on every tick
+      cw.fetchedAt = Date.now() - 50000; // allow a retry in 10 s, not on every tick
+      if (++cw.failures <= 5) setTimeout(() => { if (location.pathname === "/") loadContinueWatching(); }, 10500);
       cw.known = true; // don't keep Home hidden waiting for it
     } finally {
       cw.loading = false;
@@ -3170,10 +3235,10 @@
   /** Three-dots menu: one popup at a time, closed by any outside click, Escape or scroll. */
   function cwMenu(btn, v) {
     const open = document.getElementById("ytpod-cw-menu");
-    open?.remove();
+    open?.ytpodClose();
     if (open?.dataset.id === v.id) return; // second click on the same dots: just close
     const url = `${location.origin}/watch?v=${encodeURIComponent(v.id)}`;
-    const item = (label, fn) => h("button", { type: "button", onclick: (e) => { e.stopPropagation(); menu.remove(); fn(); } }, label);
+    const item = (label, fn) => h("button", { type: "button", onclick: (e) => { e.stopPropagation(); shut(); fn(); } }, label);
     const menu = h("div", { id: "ytpod-cw-menu", role: "menu", dataset: { id: v.id } },
       item("Save to Watch later", () => toggleWatchLater(v.id)),
       item("Open in new tab", () => window.open(url, "_blank")),
@@ -3199,7 +3264,11 @@
     menu.style.top = (below ? r.bottom + 4 : r.top - menu.offsetHeight - 4) + "px";
     const close = (e) => {
       if (e.type === "keydown" && e.key !== "Escape") return;
-      if (e.type === "mousedown" && menu.contains(e.target)) return;
+      // On the dots themselves: the click that follows closes it.
+      if (e.type === "mousedown" && (menu.contains(e.target) || btn.contains(e.target))) return;
+      shut();
+    };
+    const shut = menu.ytpodClose = () => {
       menu.remove();
       document.removeEventListener("mousedown", close, true);
       document.removeEventListener("keydown", close, true);
@@ -3363,34 +3432,39 @@
 
   // One observer for everything: YouTube renders lazily (guide, Home tiles), so
   // we re-check at most every 500 ms while the DOM keeps changing.
+  const TICK_STEPS = [
+    ensureGuideEntries, watchPlayers, ensurePipButtons, ensureWlButtons, filterSettingsMenus, watchGrids,
+    hideShortsByText, hideShelvesByTitle, hideOldHomeVideos, ensureContinueWatching, hideGuideSections,
+    compactSidebar, sbSync,
+    function remountPage() { if (state.open) mountPage(); }, // in case YouTube rebuilt #page-manager
+  ];
+  /** Run one step; if it breaks (YouTube changed something), the others still run. Warns once per step. */
+  const brokenSteps = new Set();
+  function runStep(step) {
+    try {
+      step();
+    } catch (e) {
+      if (brokenSteps.has(step.name)) return;
+      brokenSteps.add(step.name);
+      console.warn(`[YT Tweaks] ${step.name} failed:`, e);
+    }
+  }
+
   let tickTimer = 0;
   function scheduleTick() {
     if (tickTimer) return;
     tickTimer = setTimeout(() => {
       tickTimer = 0;
-      ensureGuideEntries();
-      watchPlayers();
-      ensurePipButtons();
-      ensureWlButtons();
-      filterSettingsMenus();
-      watchGrids();
-      hideShortsByText();
-      hideShelvesByTitle();
-      hideOldHomeVideos();
-      ensureContinueWatching();
-      hideGuideSections();
-      compactSidebar();
-      sbSync();
-      if (state.open) mountPage(); // in case YouTube rebuilt #page-manager
+      for (const step of TICK_STEPS) runStep(step);
     }, 500);
   }
 
   function boot() {
-    redirectShorts();
     injectStyles();
     storeQualityPreference();
-    applyHighestQuality(); // a video may already be playing
-    ensureGuideEntries();
+    syncSideWheel();
+    runStep(applyHighestQuality); // a video may already be playing
+    runStep(ensureGuideEntries);
     // Skip changes inside a player (its clock ticks every second while playing);
     // the player has its own observer (watchPlayers).
     // Sidebar changes (and anything while our entries aren't placed yet) also
@@ -3430,6 +3504,7 @@
 
   // Styles go in immediately (document-start: before YouTube draws anything,
   // so tiles never flash at YouTube's size first); the rest waits for <body>.
+  redirectShorts(); // before the Shorts page has loaded
   injectStyles();
   if (document.body) boot();
   else document.addEventListener("DOMContentLoaded", boot, { once: true });

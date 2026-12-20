@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Stress tests for youtube.user.js, run in Safari's engine against a pretend YouTube.
+
+  tests/run quick            known cases + 400 random runs (about a minute)
+  tests/run full             planted bugs + known cases + 3,000 random runs (about 8 minutes)
+  tests/run one 1234         replay run 1234 and print everything that happened
+  tests/run shrink 1234 W1   replay run 1234 with steps left out, to find the shortest way to cause W1
+  tests/run planted          only: can the checks catch bugs planted on purpose?
+  tests/run cases            only: the known cases (one short script per bug)
+  tests/run random 500 [from]  only: random runs
+
+Never changes youtube.user.js. Add --script FILE to test another copy.
+"""
+import collections, hashlib, json, os, subprocess, sys, tempfile, time
+HERE = os.path.dirname(os.path.abspath(__file__)); H = os.path.join(HERE, "harness"); OUT = os.path.join(HERE, "results")
+args = sys.argv[1:]; SCRIPT = os.path.join(HERE, "..", "youtube.user.js")
+if "--script" in args: i = args.index("--script"); SCRIPT = args[i + 1]; del args[i:i + 2]
+WORKERS = max(2, (os.cpu_count() or 4) - 1)
+
+def runner():
+    src = open(os.path.join(H, "runner.swift"), "rb").read()
+    path = os.path.join(os.path.expanduser("~/Library/Caches/userscript-tests"), "runner-" + hashlib.sha256(src).hexdigest()[:12])
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True); print("Building the test runner (first time only, about 30 s)…", flush=True)
+        subprocess.run(["swiftc", "-O", "-suppress-warnings", "-o", path, os.path.join(H, "runner.swift")], check=True)
+    return path
+
+def run(jobs, quiet=False):
+    out = []; t = time.time() # macOS slows hidden pages down after a while, so start afresh now and then (runner.swift does so too)
+    for k in range(0, len(jobs), 1000):
+        part = jobs[k:k + 1000]; before = len(out)
+        with tempfile.NamedTemporaryFile("w", suffix=".jobs", delete=False) as f: f.write("\n".join(json.dumps(j) for j in part))
+        p = subprocess.Popen([runner(), H, SCRIPT, f.name, str(min(WORKERS, len(part)))], stdout=subprocess.PIPE, text=True)
+        for line in p.stdout:
+            r = json.loads(line)
+            if "broke" in r: j = json.loads(r["job"]); r = {"seed": j["seed"], "job": j, "fails": [{"code": "HX", "detail": r["broke"], "t": 0, "step": None}], "count": {}, "notes": {}, "env": {}, "ordinary": False, "hash": 0, "trace": [], "pretendSec": 0, "events": 0}
+            out.append(r)
+            if not quiet and len(out) % 1000 == 0: print(f"  {len(out)}/{len(jobs)} runs, {time.time() - t:.0f} s", flush=True)
+        p.wait(); os.unlink(f.name)
+        if p.returncode or len(out) - before != len(part): sys.exit(f"The test runner stopped early ({len(out)} of {len(jobs)} runs, exit {p.returncode}).")
+    return sorted(out, key=lambda r: (r["seed"], json.dumps(r["job"], sort_keys=True)))
+
+def rules():
+    import re
+    return dict(re.findall(r'\b([A-Z]+\d*|HX): "((?:[^"\\]|\\.)*)"', open(os.path.join(H, "checks.js")).read().split("};")[0].replace('\\"', "'")))
+
+def random_runs(n, start=1):
+    print(f"Random runs {start} to {start + n - 1}…", flush=True); t = time.time(); res = run([{"seed": s} for s in range(start, start + n)]); R = rules()
+    bad = [r for r in res if r["fails"]]; plain = [r for r in res if r["ordinary"]]; by = collections.defaultdict(list)
+    for r in res:
+        for f in r["fails"]: by[f["code"]].append((r, f))
+    print(f"\n{len(res)} runs in {time.time() - t:.0f} s ({sum(r['pretendSec'] for r in res) / 3600:.0f} hours of pretend browsing): {len(res) - len(bad)} clean, {len(bad)} with a problem.")
+    print(f"{len(plain)} runs were everyday conditions (nothing damaged or failing); {sum(1 for r in plain if r['fails'])} of those had a problem.\n")
+    for code, l in sorted(by.items(), key=lambda x: -len(x[1])):
+        e = [x for x in l if x[0]["ordinary"]]; r, f = (e or l)[0]
+        print(f"{code:4} {R.get(code, '?')}\n     {len(l)} runs ({100 * len(l) / len(res):.1f}%), everyday: {len(e)} ({100 * len(e) / max(1, len(plain)):.1f}%). First runs: {', '.join(str(x[0]['seed']) for x in (e + [y for y in l if not y[0]['ordinary']])[:5])}\n     e.g. {f['detail'][:260]}")
+    total = collections.Counter()
+    for r in res: total.update(r["count"])
+    print("\nHow often the important moments came up:", ", ".join(f"{k} {total[k]:,}" for k in ("rowChecked", "cwRemoved", "cwUndo", "tileReused", "oldHidden", "podcastPagesLoaded", "tabChecked", "marked", "markUndo", "sponsorSkip", "skipUndone", "wlClick", "wlClickJustReused", "buttonChecked", "columnScrolled", "columnMore", "nav", "hardNav", "did:back")))
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, "latest.jsonl"), "w") as f:
+        for r in res: r.pop("trace", None); f.write(json.dumps(r) + "\n")
+    return len(bad)
+
+def main():
+    if not args: return print(__doc__)
+    cmd = args[0]
+    if cmd == "random": return random_runs(int(args[1]), int(args[2]) if len(args) > 2 else 1)
+    if cmd == "one":
+        r = run([{"seed": int(args[1]), "trace": True}])[0]; print("\n".join(r["trace"])); print("\nConditions:", json.dumps(r["env"]), r.get("damage") or ""); R = rules()
+        for f in r["fails"]: print(f"FAILED {f['code']} {R.get(f['code'])}: {f['detail']} (after {f['t']} s, step {f['step']})")
+        return print("clean" if not r["fails"] else "")
+    if cmd == "shrink": return shrink(int(args[1]), args[2])
+    bad = 0
+    if cmd in ("full", "planted"): bad += planted(24 if cmd == "full" else 12)
+    if cmd in ("quick", "full", "cases"): cases()
+    if cmd == "quick": random_runs(400)
+    if cmd == "full": random_runs(3000)
+
+def shrink(seed, code):
+    base = run([{"seed": seed}], True)[0]; hit = lambda r: any(f["code"] == code for f in r["fails"])
+    if not hit(base): return print("That run doesn't fail", code)
+    keep = list(range(30)); size = 8
+    while True:
+        chunks = [keep[i:i + size] for i in range(0, len(keep), size)]
+        res = run([{"seed": seed, "skip": [x for x in range(30) if x not in keep or x in c], "n": i} for i, c in enumerate(chunks)], True)
+        ok = [chunks[r["job"]["n"]] for r in res if hit(r)]
+        if ok: keep = [x for x in keep if x not in ok[0]]
+        elif size > 1: size //= 2
+        else: break
+    r = run([{"seed": seed, "skip": [x for x in range(30) if x not in keep], "trace": True}], True)[0]
+    cut = next((i for i, l in enumerate(r["trace"]) if "FAIL " + code in l), len(r["trace"])); print("Steps needed:", keep, "\nConditions:", {k: v for k, v in r["env"].items()}, r.get("damage") or ""); print("\n".join(r["trace"][max(0, cut - 70):cut + 1]))
+
+def planted(n):
+    import re
+    names = re.findall(r'name: "([^"]+)"', open(os.path.join(H, "mutants.js")).read().split("/** Started")[0]); 
+    if not names: return 0
+    text = open(os.path.join(H, "mutants.js")).read(); exp = {m: re.search(r'name: "' + re.escape(m) + r'".*?expect: \[([^\]]*)\]', text, re.S).group(1).replace('"', "").replace(" ", "").split(",") for m in names}
+    count = {m: int((re.search(r'name: "' + re.escape(m) + r'"[^\n]*? runs: (\d+)', text) or [0, n])[1]) for m in names}
+    print(f"Planting {len(names)} bugs (in memory only)…", flush=True)
+    res = run([{"seed": s, "mutant": m, **x} for m in names for x in ({}, {"control": True}) for s in range(1, count[m] + 1)], True); by = collections.defaultdict(collections.Counter)
+    for r in res: by[(r["job"]["mutant"], "control" in r["job"])].update({f["code"] for f in r["fails"]})
+    missed = 0
+    for m in names:
+        a, b = by[(m, False)], by[(m, True)]; got = max(exp[m], key=lambda c: a[c] - b[c]); ok = a[got] - b[got] >= 2; missed += not ok
+        print(f"  {'caught' if ok else 'MISSED'}  {m}: {got} in {a[got]} of {count[m]} runs (without it: {b[got]})")
+    print(f"{len(names) - missed} of {len(names)} planted bugs caught.\n"); return missed
+
+def cases():
+    import re
+    names = re.findall(r'name: "([^"]+)"', open(os.path.join(H, "cases.js")).read())
+    if not names: return 0
+    res = run([{"seed": s, "case": c} for c in names for s in range(1, 6)], True); print("Known cases (one short script per bug, 5 variations each):"); R = rules(); bad = 0
+    for c in names:
+        rs = [r for r in res if r["job"]["case"] == c]; f = [r for r in rs if r["fails"]]; bad += bool(f)
+        known = c.startswith("IF "); bad -= bool(f) and known # rests on a guess about YouTube; left as it is on purpose
+        print(f"  {('known' if known else 'FAILS') if f else 'ok   '}  {c}: {len(f)} of {len(rs)}" + (f"  [{', '.join(sorted({x['code'] for r in f for x in r['fails']}))}]" if f else ""))
+    print(f"{bad} of {len(names)} fail (not counting known ones).\n"); return bad
+main()

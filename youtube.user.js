@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.18.2
+// @version      1.18.3
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -197,7 +197,7 @@
     debug: false,
   };
 
-  const VERSION = "1.18.2"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.18.3"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -205,34 +205,51 @@
    * 2. STORAGE
    * ==================================================================== */
   const PREFIX = "ytpod:";
+  const unsaved = new Map(); // key → JSON that didn't fit (storage full): used until the page is reloaded
   const store = {
     get(key, fallback) {
       try {
-        const raw = localStorage.getItem(PREFIX + key);
+        const raw = unsaved.get(key) ?? localStorage.getItem(PREFIX + key);
         return raw ? JSON.parse(raw) : fallback;
       } catch {
         return fallback;
       }
     },
     set(key, value) {
+      const raw = JSON.stringify(value);
       try {
-        localStorage.setItem(PREFIX + key, JSON.stringify(value));
+        localStorage.setItem(PREFIX + key, raw);
+        unsaved.delete(key);
       } catch (e) {
+        unsaved.set(key, raw);
         console.warn("[YT Podcasts] could not save", key, e);
       }
     },
   };
 
-  // Your button choices. videos: { videoId: "pod" | "not" }, channels: { key: "pod" | "not" }
-  let overrides = store.get("overrides", { videos: {}, channels: {} });
-  overrides.videos ||= {};
-  overrides.channels ||= {};
-  // Display info for channels marked with the buttons, keyed by the channel's
-  // main key (its @handle, else its name): { name, handle }.
-  overrides.info ||= {};
-  const saveOverrides = () => store.set("overrides", overrides);
+  // Saved data can be damaged or from an older version: anything of the wrong kind counts as empty.
+  const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  const asObj = (x) => (isObj(x) ? x : {});
+  const pickEntries = (x, ok) => Object.fromEntries(Object.entries(asObj(x)).filter(([, v]) => ok(v)));
 
-  const prefs = store.get("prefs", {});
+  // Your button choices. videos: { videoId: "pod" | "not" }, channels: { key: "pod" | "not" | "none" }
+  // info: display info for channels marked with the buttons, keyed by the channel's
+  // main key (its @handle, else its name): { name, handle }.
+  const isMark = (x) => x === "pod" || x === "not" || x === "none";
+  function readOverrides() {
+    const o = asObj(store.get("overrides", null));
+    return { ...o, videos: pickEntries(o.videos, isMark), channels: pickEntries(o.channels, isMark), info: pickEntries(o.info, isObj) };
+  }
+  let overrides = readOverrides();
+  const saveOverrides = () => store.set("overrides", overrides);
+  // You marked something in another YouTube tab: show it here too.
+  window.addEventListener("storage", (e) => {
+    if (e.key !== PREFIX + "overrides") return;
+    overrides = readOverrides();
+    if (state.open) render();
+  });
+
+  const prefs = asObj(store.get("prefs", null));
   delete prefs.showHidden; // the "Show non-podcasts" toggle is gone (1.9)
   const savePrefs = () => store.set("prefs", prefs);
 
@@ -672,12 +689,22 @@
 
   /** Change overrides (fn returns the toast message), save, re-render, and offer Undo. */
   function changeOverrides(fn) {
-    const snapshot = JSON.stringify(overrides);
+    overrides = readOverrides(); // another tab may have saved choices since
+    const before = JSON.parse(JSON.stringify(overrides));
     const msg = fn();
+    const after = JSON.parse(JSON.stringify(overrides));
     saveOverrides();
     render();
     toast(msg, () => {
-      overrides = JSON.parse(snapshot);
+      // Put back only what this change touched, so choices made elsewhere meanwhile stay.
+      overrides = readOverrides();
+      for (const part of ["videos", "channels", "info"]) {
+        for (const k of Object.keys({ ...before[part], ...after[part] })) {
+          if (JSON.stringify(before[part][k]) === JSON.stringify(after[part][k])) continue;
+          if (k in before[part]) overrides[part][k] = before[part][k];
+          else delete overrides[part][k];
+        }
+      }
       saveOverrides();
       render();
     });
@@ -1464,10 +1491,13 @@
 
   /** Channels marked before 1.9 have no saved name/handle; fill it in when one of their videos shows up. */
   function backfillChannelInfo(list) {
+    const missing = ({ v }) => !overrides.info[mainKey(v)] && channelKeys(v).some((k) => overrides.channels[k] === "pod" || overrides.channels[k] === "not");
+    if (!list.some(missing)) return;
+    overrides = readOverrides(); // another tab may have saved choices since
     let changed = false;
     for (const { v } of list) {
+      if (!missing({ v })) continue;
       const keys = channelKeys(v);
-      if (overrides.info[mainKey(v)] || !keys.some((k) => overrides.channels[k] === "pod" || overrides.channels[k] === "not")) continue;
       // Old marks may be saved under the name only: give the handle the same value.
       const val = keys.map((k) => overrides.channels[k]).find((x) => x === "pod" || x === "not");
       for (const k of keys) overrides.channels[k] ||= val;
@@ -1643,9 +1673,21 @@
    *    Forward reopens it. YouTube's SPA events close it when you navigate away.
    * ==================================================================== */
 
-  // After Back lands on "#podcasts", YouTube may re-render that page and drop
-  // the hash. For a few seconds we re-open (and restore the hash) when that happens.
+  // After you open our page (or go Back to it), YouTube may still finish loading
+  // another page and drop the hash. For up to a minute (reopenUntil) we then stay
+  // open and restore the hash, unless you started going somewhere else (youActed).
+  const NAV_MAX_MS = 60000; // a page load still unfinished after this has failed
   let reopenUntil = 0;
+  let youActed = false; // a click or key press since reopenUntil was set
+  let lastInputAt = 0; // your last click or key press
+  const keepOpen = () => { reopenUntil = Date.now() + NAV_MAX_MS; youActed = false; };
+  let navStartedAt = 0; // YouTube is loading a page since then; 0 = it isn't
+  const navPending = () => navStartedAt > 0 && Date.now() - navStartedAt < NAV_MAX_MS;
+  for (const type of ["pointerdown", "mousedown", "keydown"]) {
+    document.addEventListener(type, () => { youActed = true; lastInputAt = Date.now(); }, true);
+  }
+  const addressVideoId = () => (location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") || "" : "");
+  let loadedVideoId = addressVideoId(); // the address's video when YouTube last finished a page
   const urlWithoutHash = () => location.pathname + location.search;
 
   function openPodcasts({ push = true } = {}) {
@@ -1707,13 +1749,14 @@
    * started, the fallback is off: the page may just be slow, or you clicked
    * something else meanwhile.
    */
+  let navRequest = 0; // goes up when you ask for another page, ours included
   function spaNavigateTo(url, endpoint) {
     const app = document.querySelector("ytd-app");
     if (!app || !inPageWorld()) {
       location.href = url;
       return;
     }
-    const before = location.href;
+    const request = ++navRequest;
     let started = false;
     const onStart = () => { started = true; };
     document.addEventListener("yt-navigate-start", onStart);
@@ -1721,7 +1764,9 @@
     const finish = () => {
       document.removeEventListener("yt-navigate-start", onStart);
       window.removeEventListener("popstate", onStart);
-      if (!started && location.href === before && location.pathname + location.search !== url) location.href = url;
+      if (started || request !== navRequest) return;
+      if (location.pathname + location.search !== url) location.href = url;
+      else if (!state.open) stripHash(); // already there, behind our page
     };
     try {
       app.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));
@@ -1740,9 +1785,12 @@
     });
   }
 
+  const closeCwMenu = () => document.getElementById("ytpod-cw-menu")?.ytpodClose();
+
   function onHistoryChange(e) {
+    closeCwMenu();
     if (location.hash === HASH) {
-      reopenUntil = Date.now() + 4000;
+      keepOpen();
       openPodcasts({ push: false });
       return;
     }
@@ -1756,9 +1804,16 @@
 
   // YouTube SPA navigation. UNSURE: event names are stable for years but undocumented.
   document.addEventListener("yt-navigate-start", () => {
-    if (state.open && Date.now() > reopenUntil) closePodcasts({ restoreScroll: false });
+    navStartedAt = Date.now();
+    closeCwMenu();
+    if (Date.now() < reopenUntil && !youActed) return; // YouTube's own doing
+    reopenUntil = 0;
+    if (state.open) closePodcasts({ restoreScroll: false });
   });
   document.addEventListener("yt-navigate-finish", () => {
+    navStartedAt = 0;
+    loadedVideoId = addressVideoId();
+    closeCwMenu();
     redirectShorts();
     syncSideWheel();
     if (location.pathname === "/") loadContinueWatching();
@@ -1766,7 +1821,6 @@
     if (location.pathname.startsWith("/watch")) applyHighestQuality();
     if (location.hash === HASH || Date.now() < reopenUntil) {
       if (location.hash !== HASH) history.replaceState(history.state, "", urlWithoutHash() + HASH);
-      reopenUntil = 0;
       openPodcasts({ push: false });
     } else if (state.open) {
       closePodcasts({ restoreScroll: false });
@@ -1796,8 +1850,10 @@
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
       e.preventDefault();
       e.stopPropagation();
-      reopenUntil = 0;
+      navRequest++;
+      keepOpen();
       closeDrawerIfOverlay();
+      closeCwMenu();
       openPodcasts();
       return;
     }
@@ -1958,6 +2014,7 @@
   document.addEventListener("loadeddata", (e) => {
     if (!(e.target instanceof HTMLVideoElement) || !e.target.closest("#movie_player")) return;
     applyHighestQuality();
+    loadedVideoId = addressVideoId();
     sbSync(e.target); // SponsorBlock: new video → fetch its segments
   }, true);
 
@@ -2391,11 +2448,14 @@
   const sbCache = new Map(); // video id → Promise<[{ start, end, category, uuid }]>
   const sb = {
     videoId: "",
-    segments: [], // for sb.videoId, sorted by start
+    segments: [], // for sb.videoId, sorted by start, none overlapping
+    loaded: false, // segments are in
+    since: 0, // when sb.videoId became the current video
+    movedTo: null, // where you moved the playhead before the segments were in
     disabled: new Set(), // segment UUIDs not to skip again (undone)
     lastSkip: null, // the last segment we skipped
     userInside: "", // UUID of a segment you seeked into yourself (not skipped until you leave it)
-    ourSeek: false, // the next "seeking" event is our own jump
+    ourSeek: -1, // where our own jump went: the "seeking" event there isn't you
     timer: 0,
   };
 
@@ -2424,7 +2484,14 @@
         .filter((s) => s.actionType === "skip" && cats.includes(s.category) && Array.isArray(s.segment))
         .map((s) => ({ start: Number(s.segment[0]), end: Number(s.segment[1]), category: s.category, uuid: s.UUID }))
         .filter((s) => s.end - s.start >= 0.5)
-        .sort((a, b) => a.start - b.start);
+        .sort((a, b) => a.start - b.start)
+        // Overlapping segments count as one, so a skip (and its undo) covers all of them.
+        .reduce((out, s) => {
+          const last = out[out.length - 1];
+          if (last && s.start < last.end) last.end = Math.max(last.end, s.end);
+          else out.push(s);
+          return out;
+        }, []);
     })();
     sbCache.set(id, p);
     p.catch((e) => {
@@ -2443,7 +2510,9 @@
     } catch {
       /* content world */
     }
-    return location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") || "" : "";
+    // Only the address to go by: while YouTube loads the next page it can already
+    // be the next video's, but the old one is still playing.
+    return navPending() ? loadedVideoId : addressVideoId();
   }
 
   /**
@@ -2488,6 +2557,9 @@
     if (!id || id === sb.videoId) return;
     sb.videoId = id;
     sb.segments = [];
+    sb.loaded = false;
+    sb.since = Date.now();
+    sb.movedTo = null;
     sb.disabled = new Set();
     sb.lastSkip = null;
     sb.userInside = "";
@@ -2501,6 +2573,8 @@
     sbSegments(id).then((segs) => {
       if (sb.videoId !== id) return; // moved on meanwhile
       sb.segments = segs;
+      sb.loaded = true;
+      if (sb.movedTo !== null) sb.userInside = sbSegmentAt(sb.movedTo)?.uuid || "";
       // Always printed (one line per video), so you can see it's working.
       console.info(`[YT Tweaks] SponsorBlock: ${segs.length} segment${segs.length === 1 ? "" : "s"} to skip in ${id}`);
       sbCheck(video);
@@ -2521,11 +2595,16 @@
     video.addEventListener("ratechange", () => sbSchedule(video));
     video.addEventListener("pause", () => clearTimeout(sb.timer));
     video.addEventListener("seeking", () => {
-      if (sb.ourSeek) {
-        sb.ourSeek = false;
+      const ours = Math.abs(video.currentTime - sb.ourSeek) < 0.1;
+      sb.ourSeek = -1;
+      if (ours) return;
+      // You moved the playhead: if it landed inside a segment, let that segment play.
+      // Not in yet: remember the spot (if it was you, not YouTube resuming the video).
+      if (!sb.loaded) {
+        const ad = video.closest(".html5-video-player")?.classList.contains("ad-showing");
+        if (!ad && lastInputAt > sb.since) sb.movedTo = video.currentTime;
         return;
       }
-      // You moved the playhead: if it landed inside a segment, let that segment play.
       sb.userInside = sbSegmentAt(video.currentTime)?.uuid || "";
     });
     video.addEventListener("seeked", () => sbSchedule(video));
@@ -2536,13 +2615,14 @@
   /** Skip if playback is inside a segment we should skip; then plan the next check. */
   function sbCheck(video) {
     if (!CONFIG.sponsorBlock || !sb.segments.length || sb.videoId !== sbCurrentId()) return;
+    if (video.seeking) return; // the playhead just moved: the "seeking" listener first notes whether that was you
     const player = video.closest(".html5-video-player");
     if (player?.classList.contains("ad-showing")) return; // an ad plays in the same element. UNSURE: class name
     const t = video.currentTime;
     const seg = sbSegmentAt(t);
     if (sb.userInside && seg?.uuid !== sb.userInside) sb.userInside = ""; // you left the one you seeked into
     if (seg && !video.paused && seg.uuid !== sb.userInside && !sb.disabled.has(seg.uuid) && !sbChannelAllowed()) {
-      sb.ourSeek = true;
+      sb.ourSeek = seg.end;
       video.currentTime = seg.end; // UNSURE: player.seekTo() might keep YouTube's UI more in sync
       sb.lastSkip = seg;
       playerToast(player || video.parentElement,
@@ -2586,7 +2666,7 @@
     const seg = sb.lastSkip;
     sb.lastSkip = null;
     sb.disabled.add(seg.uuid);
-    sb.ourSeek = true;
+    sb.ourSeek = seg.start;
     video.currentTime = seg.start;
     playerToast(video.closest(".html5-video-player") || video.parentElement,
       `Back to ${SB_LABELS[seg.category] || seg.category} · won't skip it again`);
@@ -2602,7 +2682,7 @@
    *    tile / menu selectors in WL_TILES and WL_MENUS.
    * ==================================================================== */
 
-  const wl = { ids: new Set(), loadedAt: 0, loading: null, busy: new Set(),
+  const wl = { ids: new Set(), loadedAt: 0, loading: null, failed: false, busy: new Set(),
     changed: new Map() }; // id → added? for your clicks while the list is loading
   const wlRefreshMs = 2 * 60 * 1000;
 
@@ -2634,9 +2714,10 @@
       }
       wl.ids = ids;
       wl.loadedAt = Date.now();
+      wl.failed = false;
       syncWlButtons();
     })()
-      .catch((err) => { wl.loadedAt = Date.now(); if (CONFIG.debug) console.warn("[YT Tweaks] Watch later list:", err); })
+      .catch((err) => { wl.loadedAt = Date.now(); wl.failed = true; if (CONFIG.debug) console.warn("[YT Tweaks] Watch later list:", err); })
       .finally(() => { wl.loading = null; });
     return wl.loading;
   }
@@ -2658,11 +2739,15 @@
     btn.setAttribute("aria-label", label);
   }
 
+  /** The video in this button's tile right now (YouTube reuses tiles for other videos). */
+  function wlButtonId(btn) {
+    const a = btn.closest(".ytpod-wl-host")?.querySelector('a[href*="/watch?v="]');
+    return a && wlVideoId(a);
+  }
+
   function syncWlButtons() {
     for (const btn of document.querySelectorAll(".ytpod-wl")) {
-      const tile = btn.closest(".ytpod-wl-host");
-      const a = tile?.querySelector('a[href*="/watch?v="]');
-      const id = a && wlVideoId(a);
+      const id = wlButtonId(btn);
       if (!id) { btn.remove(); continue; }
       const on = wl.ids.has(id);
       if (btn.dataset.id !== id || btn.classList.contains("ytpod-wl-on") !== on) {
@@ -2671,6 +2756,20 @@
       }
       btn.classList.toggle("ytpod-wl-busy", wl.busy.has(id));
     }
+  }
+
+  /** A save or removal whose answer got lost may still have worked: fetch the list to find out. */
+  async function wlRecheck(attempt = 1) {
+    if (wl.loading) await wl.loading; // that one may have started before your click
+    await wlLoad(true);
+    if (wl.failed && attempt < 4) setTimeout(() => wlRecheck(attempt + 1), attempt * 5000);
+  }
+
+  /** The three-dots menu's "Save to Watch later": only ever saves. */
+  async function saveWatchLater(id) {
+    await wlLoad(); // is it in there already?
+    if (wl.ids.has(id)) toast("Already in Watch later");
+    else toggleWatchLater(id);
   }
 
   async function toggleWatchLater(id, { quiet = false } = {}) {
@@ -2691,6 +2790,7 @@
     } catch (err) {
       console.warn("[YT Tweaks] Watch later:", err);
       toast(`Couldn't ${add ? "save to" : "remove from"} Watch later (signed in?)`);
+      wlRecheck();
     } finally {
       wl.busy.delete(id);
       syncWlButtons();
@@ -2704,7 +2804,7 @@
     btn.addEventListener("mousedown", (e) => e.stopPropagation());
     btn.addEventListener("click", (e) => {
       stop(e);
-      toggleWatchLater(btn.dataset.id);
+      toggleWatchLater(wlButtonId(btn)); // not dataset.id: that can still be the tile's previous video
     });
     return btn;
   }
@@ -3089,15 +3189,39 @@
    *    cwHoldMs), so the grid never jumps down under it; the row itself also stays hidden until its tiles have drawn. UNSURE: Home's
    *    element names.
    * ==================================================================== */
-  const cwSaved = store.get("cw", null);
+  /** Ids you removed from the row. */
+  function cwHidden() {
+    const ids = store.get("cwHidden", null);
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+  }
+
+  /** The videos that belong in the row: partway through, not live, not removed by you, no repeats. */
+  function cwPick(videos) {
+    const skip = new Set(cwHidden()); // each id once it's in the row, too
+    return videos
+      .filter((v) => v.progress >= CONFIG.continueWatchingMinPercent && v.progress <= CONFIG.continueWatchingMaxPercent)
+      .filter((v) => !v.badges.some((b) => /^live$/i.test(b)))
+      .filter((v) => !skip.has(v.id) && skip.add(v.id))
+      .slice(0, CONFIG.continueWatchingMax);
+  }
+
+  /** The saved row, checked like a fresh one (it can be damaged, or saved under other settings). → videos or null */
+  function cwReadSaved() {
+    const saved = store.get("cw", null);
+    if (!Array.isArray(saved)) return null;
+    const usable = saved.filter((v) => isObj(v) && typeof v.id === "string" && v.id && typeof v.title === "string" && v.title);
+    if (saved.length && !usable.length) return null;
+    return cwPick(usable.map((v) => ({ ...v, badges: Array.isArray(v.badges) ? v.badges : [] })));
+  }
+  const cwSaved = cwReadSaved();
   // raw: video id → its renderer JSON from History ({ lockupViewModel } or
   // { videoRenderer }), saved with the list. native: draw YouTube's own tiles
   // (hover preview, three-dots menu…) from it; false once they failed to
   // render, then our own tiles (cwTile) are used instead.
   const cw = {
-    items: Array.isArray(cwSaved) ? cwSaved : [],
-    raw: new Map(Object.entries(store.get("cwRaw", {}) || {})),
-    known: Array.isArray(cwSaved), // a list (saved or fetched) is there to draw
+    items: cwSaved || [],
+    raw: new Map(Object.entries(pickEntries(store.get("cwRaw", null), isObj))),
+    known: !!cwSaved, // a list (saved or fetched) is there to draw
     fetchedAt: 0, failures: 0, loading: false, el: null, grid: null, sig: "", holdSince: 0, native: null, drawnAt: 0,
     stage: null, stageAt: 0, // refreshed tiles drawing out of sight, swapped in once filled
   };
@@ -3115,11 +3239,7 @@
         if (id && !raw.has(id)) raw.set(id, o.lockupViewModel ? { lockupViewModel: o.lockupViewModel } : { videoRenderer: o.videoRenderer });
         return !!id;
       });
-      cw.items = videos
-        .filter((v) => v.progress >= CONFIG.continueWatchingMinPercent && v.progress <= CONFIG.continueWatchingMaxPercent)
-        .filter((v) => !v.badges.some((b) => /^live$/i.test(b)))
-        .filter((v) => !store.get("cwHidden", []).includes(v.id))
-        .slice(0, CONFIG.continueWatchingMax);
+      cw.items = cwPick(videos);
       cw.fetchedAt = Date.now();
       cw.failures = 0;
       cw.known = true;
@@ -3240,18 +3360,22 @@
     const url = `${location.origin}/watch?v=${encodeURIComponent(v.id)}`;
     const item = (label, fn) => h("button", { type: "button", onclick: (e) => { e.stopPropagation(); shut(); fn(); } }, label);
     const menu = h("div", { id: "ytpod-cw-menu", role: "menu", dataset: { id: v.id } },
-      item("Save to Watch later", () => toggleWatchLater(v.id)),
+      item("Save to Watch later", () => saveWatchLater(v.id)),
       item("Open in new tab", () => window.open(url, "_blank")),
       v.channelUrl && item("Go to channel", () => { location.href = v.channelUrl; }),
       item("Copy link", () => navigator.clipboard?.writeText(url).then(() => toast("Link copied"))),
       item("Remove from Continue watching", () => {
-        const hidden = store.get("cwHidden", []);
-        store.set("cwHidden", [...hidden.filter((id) => id !== v.id), v.id].slice(-200));
+        store.set("cwHidden", [...cwHidden().filter((id) => id !== v.id), v.id].slice(-200));
         cw.items = cw.items.filter((x) => x.id !== v.id);
         store.set("cw", cw.items);
+        // Gone at once, also while the new row is still drawing out of sight.
+        for (const tile of [...cw.grid.children]) {
+          const a = tile.querySelector('a[href*="/watch?v="]');
+          if (a && wlVideoId(a) === v.id) tile.remove();
+        }
         ensureContinueWatching();
         toast("Removed from Continue watching", () => {
-          store.set("cwHidden", store.get("cwHidden", []).filter((id) => id !== v.id));
+          store.set("cwHidden", cwHidden().filter((id) => id !== v.id));
           cw.fetchedAt = 0;
           loadContinueWatching();
         });

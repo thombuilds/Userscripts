@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.18.4
+// @version      1.18.5
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -198,7 +198,7 @@
     debug: false,
   };
 
-  const VERSION = "1.18.4"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.18.5"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1348,27 +1348,36 @@
    * may show up after we've inserted ours, and then we move.
    */
   function desiredAnchor(tag) {
-    const entries = [...document.querySelectorAll(tag)].filter(isListEntry);
-    const subs = entries.find((el) => el.querySelector('a[href^="/feed/subscriptions"]'));
+    // The link first: isListEntry reads styles, so ask it only about the one or two that match.
+    const entries = [...document.querySelectorAll(tag)];
+    const subs = entries.find((el) => el.querySelector('a[href^="/feed/subscriptions"]') && isListEntry(el));
     if (subs) return subs;
-    const home = entries.find((el) => el.querySelector('a[href="/"]'));
+    const home = entries.find((el) => el.querySelector('a[href="/"]') && isListEntry(el));
     if (!home) return null;
     const group = [...home.parentElement.children].filter((el) => el.tagName === home.tagName);
     return group[group.length - 1];
   }
 
-  /** Copy the horizontal box (offset, width, height, radius) of YouTube's own entry. */
-  function syncEntryBox(el, anchor) {
+  /** The box (offset, width, height, radius) of YouTube's own entry; null while the guide is hidden. */
+  function entryBox(anchor) {
     const ref = anchor.querySelector("tp-yt-paper-item") || anchor.querySelector("a") || anchor;
     const r = ref.getBoundingClientRect();
-    if (!r.width) return; // guide hidden right now
+    if (!r.width) return null;
+    const radius = getComputedStyle(ref).borderRadius;
+    return { r, radius, key: [r.left, r.width, r.height, radius].join() };
+  }
+
+  /** Give our entry that box. Once it fits, it isn't measured again until YouTube's own entry changes. */
+  function syncEntryBox(el, { r, radius, key }) {
+    if (el.ytpodBox === key) return;
     const cur = el.getBoundingClientRect();
     const margin = (parseFloat(el.style.marginLeft) || 0) + (r.left - cur.left);
-    if (Math.abs(r.left - cur.left) > 0.5) el.style.marginLeft = margin + "px";
-    if (Math.abs(r.width - cur.width) > 0.5) el.style.width = r.width + "px";
-    if (r.height && Math.abs(r.height - cur.height) > 0.5) el.style.height = r.height + "px";
-    const radius = getComputedStyle(ref).borderRadius;
+    const off = (a, b) => Math.abs(a - b) > 0.5;
+    if (off(r.left, cur.left)) el.style.marginLeft = margin + "px";
+    if (off(r.width, cur.width)) el.style.width = r.width + "px";
+    if (r.height && off(r.height, cur.height)) el.style.height = r.height + "px";
     if (radius && radius !== "0px") el.style.borderRadius = radius;
+    if (!off(r.left, cur.left) && !off(r.width, cur.width) && !(r.height && off(r.height, cur.height))) el.ytpodBox = key;
   }
 
   const podcastEntry = (id) => h("a", { id, class: id, href: HASH, title: "Podcasts" }, podcastIcon(), h("span", {}, "Podcasts"));
@@ -1379,10 +1388,14 @@
   function placeChain(anchor, els) {
     let prev = anchor;
     for (const el of els) {
-      if (prev.nextElementSibling !== el) prev.after(el);
-      syncEntryBox(el, anchor);
+      if (prev.nextElementSibling !== el) {
+        prev.after(el);
+        el.ytpodBox = "";
+      }
       prev = el;
     }
+    const box = entryBox(anchor);
+    if (box) for (const el of els) syncEntryBox(el, box);
   }
 
   /**
@@ -1837,6 +1850,8 @@
     clearInterval(state.posTimer);
     document.documentElement.classList.remove("ytpod-open");
     runStep(ensureGuideEntries);
+    runStep(ensureWlButtons); // YouTube's page is back on screen, maybe with other videos in it
+    scheduleTick();
     if (restoreScroll) requestAnimationFrame(() => window.scrollTo(0, state.savedScroll));
   }
 
@@ -1941,6 +1956,10 @@
     runStep(syncSideWheel);
     if (location.pathname === "/") loadContinueWatching();
     runStep(ensureGuideEntries);
+    // This page may have been hidden until now, and hidden pages are left alone.
+    runStep(hideOldHomeVideos);
+    runStep(ensureWlButtons);
+    scheduleTick();
     if (location.pathname.startsWith("/watch")) runStep(applyHighestQuality);
     if (location.hash === HASH || Date.now() < reopenUntil) {
       if (location.hash !== HASH) history.replaceState(history.state, "", urlWithoutHash() + HASH);
@@ -2903,8 +2922,8 @@
     return a && wlTileId(a);
   }
 
-  function syncWlButtons() {
-    for (const btn of document.querySelectorAll(".ytpod-wl")) {
+  function syncWlButtons(parts = [document]) {
+    for (const btn of parts.flatMap((part) => [...part.querySelectorAll(".ytpod-wl")])) {
       const id = wlButtonId(btn);
       if (!id) { btn.remove(); continue; }
       const on = wl.ids.has(id);
@@ -2974,6 +2993,19 @@
     return btn;
   }
 
+  /**
+   * The parts of the document you can see. YouTube keeps the pages you came
+   * from in it, hidden: while you watch a video, hundreds of Home tiles.
+   * UNSURE: that it hides them with the "hidden" attribute (if not, all are searched).
+   */
+  function shownParts() {
+    if (state.open && pageEl) return [pageEl];
+    const shown = [...(document.querySelector("#page-manager")?.children || [])].filter((el) => !el.hidden);
+    if (!shown.length) return [document];
+    const mini = document.querySelector("ytd-miniplayer"); // has a playlist of its own
+    return mini ? [...shown, mini] : shown;
+  }
+
   // Video tiles (new lockup + older renderers + our Podcasts tiles) and, inside
   // each, the three-dots menu our button goes in front of.
   const WL_TILES = [
@@ -2990,8 +3022,9 @@
   function ensureWlButtons(full = true) {
     if (!CONFIG.watchLaterButton) return;
     let any = false;
-    let added = false;
-    for (const tile of document.querySelectorAll(WL_TILES)) {
+    const todo = []; // [tile, menu] still without a button
+    const parts = shownParts();
+    for (const tile of parts.flatMap((part) => [...part.querySelectorAll(WL_TILES)])) {
       if (tile.querySelector(".ytpod-wl")) { any = true; continue; } // has its button: the usual case, so checked first
       if (tile.parentElement?.closest(WL_TILES)) continue; // a renderer wrapping a lockup: use the inner one
       const a = tile.querySelector('a[href*="/watch?v="]');
@@ -3002,6 +3035,16 @@
       if (!menu?.parentNode) continue;
       // ytd-menu-renderer sits inside #menu in the older layouts: go in front of #menu itself.
       if (menu.matches("ytd-menu-renderer") && menu.parentElement?.id === "menu") menu = menu.parentElement;
+      todo.push([tile, menu]);
+    }
+    // First measure all, then add all. Measuring after each button would make
+    // the browser lay out the page again for every tile.
+    const spots = todo.map(([, menu]) => {
+      const cs = getComputedStyle(menu);
+      return cs.position === "absolute" && { top: parseFloat(cs.top) || 0, right: parseFloat(cs.right) || 0, width: menu.offsetWidth || 40 };
+    });
+    todo.forEach(([tile, menu], i) => {
+      const spot = spots[i];
       tile.classList.add("ytpod-wl-host");
       const btn = wlButton();
       // The new lockup pins the menu to the top-right with position: absolute
@@ -3011,28 +3054,35 @@
       // History list, but vertically centered (and hover-only) in the list
       // beside the player. Read its spot and go just left of it; if it isn't
       // at the top, take the top-right corner instead.
-      const cs = getComputedStyle(menu);
-      if (cs.position === "absolute") {
-        const top = parseFloat(cs.top) || 0;
-        const corner = top > 16;
+      if (spot) {
+        const corner = spot.top > 16;
         if (corner) btn.classList.add("ytpod-wl-corner");
         else {
           btn.classList.add("ytpod-wl-abs");
-          btn.style.top = `${top + 2}px`;
-          btn.style.right = `${(parseFloat(cs.right) || 0) + (menu.offsetWidth || 40)}px`;
+          btn.style.top = `${spot.top + 2}px`;
+          btn.style.right = `${spot.right + spot.width}px`;
         }
         menu.parentElement.classList.add("ytpod-wl-pad", corner ? "ytpod-wl-pad-corner" : "ytpod-wl-pad-beside");
       }
       menu.parentNode.insertBefore(btn, menu);
-      added = true;
-    }
-    if (any && (full || added)) {
-      syncWlButtons();
+    });
+    if (any && (full || todo.length)) {
+      syncWlButtons(parts);
       wlLoad();
     }
   }
 
   const addWlButtons = () => ensureWlButtons(false);
+
+  /** On the next frame, so the buttons (and the Continue watching row) arrive with the tiles, not 500 ms later. */
+  let wlRaf = 0;
+  function scheduleWlButtons() {
+    wlRaf ||= requestAnimationFrame(() => {
+      wlRaf = 0;
+      runStep(addWlButtons);
+      if (!cw.el?.isConnected) runStep(ensureContinueWatching);
+    });
+  }
 
   /* ======================================================================
    * 13. SHORTS
@@ -3119,21 +3169,32 @@
    * Home feed: hide tiles older than CONFIG.homeHideOlderThanYears, read from
    * the tile's "3 years ago" text. Only whole metadata pieces are matched
    * ("2 years ago", "Streamed 2 years ago"), never the title. Rechecked when
-   * YouTube reuses a tile for another video. UNSURE: element names.
+   * YouTube reuses a tile for another video, and for 3 more seconds after that:
+   * the link may change a moment before the age does. UNSURE: element names.
    */
   const AGE_ONLY_RE = new RegExp(`^(?:streamed\\s+|premiered\\s+)?${AGO_RE.source}$`, "i");
+  let ageTimer = 0;
   function hideOldHomeVideos() {
     const minYears = CONFIG.homeHideOlderThanYears;
     if (!minYears) return;
-    for (const tile of document.querySelectorAll('ytd-browse[page-subtype="home"] ytd-rich-item-renderer')) {
+    const now = Date.now();
+    let settling = false;
+    const forget = (tile) => {
+      delete tile.dataset.ytpodAge;
+      hideEl(tile, false);
+    };
+    // Only while Home is on screen: YouTube keeps it, hidden, behind the page you go to.
+    for (const tile of document.querySelectorAll('ytd-browse[page-subtype="home"]:not([hidden]) ytd-rich-item-renderer')) {
       if (tile.closest("#ytpod-cw")) continue; // Continue watching: any age is fine
       const href = tile.querySelector('a[href*="/watch?v="]')?.getAttribute("href") || "";
-      if (href && tile.dataset.ytpodAge === href) continue;
-      if (tile.dataset.ytpodAge) { // reused for something else: forget the old verdict
-        delete tile.dataset.ytpodAge;
-        hideEl(tile, false);
+      const sure = !(tile.ytpodSureAt > now);
+      if (href && sure && tile.dataset.ytpodAge === href) continue;
+      if (tile.dataset.ytpodAge && tile.dataset.ytpodAge !== href) { // reused for something else
+        forget(tile);
+        tile.ytpodSureAt = now + 3000;
       }
       if (!href) continue;
+      if (tile.ytpodSureAt > now) settling = true;
       let age = null; // null = no upload time rendered yet (or none: mixes, live)
       for (const el of tile.querySelectorAll("span, yt-formatted-string")) {
         if (el.closest("#video-title, h3")) continue;
@@ -3143,10 +3204,14 @@
         age = unitOf(m[2]) === "year" ? Number(m[1]) : 0;
         break;
       }
-      if (age === null) continue; // try again on the next tick
+      if (age === null) { // try again on the next tick
+        if (tile.dataset.ytpodAge) forget(tile); // the age it had was the previous video's
+        continue;
+      }
       tile.dataset.ytpodAge = href;
       hideEl(tile, age >= minYears);
     }
+    if (settling) ageTimer ||= setTimeout(() => { ageTimer = 0; scheduleTick(); }, 1000);
   }
 
   // UNSURE: page-subtype attribute.
@@ -3306,10 +3371,12 @@
     if (!CONFIG.sidebarThumbWidth || !location.pathname.startsWith("/watch")) return;
     const side = document.querySelector("ytd-watch-flexy #secondary");
     if (!side) return;
+    const found = []; // [img, its thumbnail box, the row that's in]: all measured first, then tagged (see ensureWlButtons)
     for (const img of side.querySelectorAll("img")) {
       if (img.dataset.ytpodSide || img.closest(".ytpod-side-thumb")) continue;
       if (img.getBoundingClientRect().width < 100) continue; // avatars, icons, not laid out yet
-      img.dataset.ytpodSide = "1";
+      const hit = [img];
+      found.push(hit);
       let el = img;
       for (let n = 0; n < 10 && el.parentElement && el.parentElement !== side; n++) {
         const row = el.parentElement;
@@ -3317,13 +3384,18 @@
         const isRow = (/flex/.test(cs.display) && !/column/.test(cs.flexDirection)) || /grid/.test(cs.display);
         const hasText = [...row.children].some((c) => c !== el && (c.textContent || "").trim().length > 10);
         if (isRow && hasText) {
-          el.classList.add("ytpod-side-thumb");
-          row.classList.add("ytpod-side-row");
-          if (/grid/.test(cs.display)) row.dataset.ytpodGrid = "1";
+          hit.push(el, row, /grid/.test(cs.display));
           break;
         }
         el = row;
       }
+    }
+    for (const [img, thumb, row, isGrid] of found) {
+      img.dataset.ytpodSide = "1";
+      if (!thumb) continue;
+      thumb.classList.add("ytpod-side-thumb");
+      row.classList.add("ytpod-side-row");
+      if (isGrid) row.dataset.ytpodGrid = "1";
     }
   }
 
@@ -3810,7 +3882,6 @@
     // place the entries on the next frame, not after the 500 ms tick, so they
     // appear together with YouTube's own.
     let guideRaf = 0;
-    let wlRaf = 0; // Watch later buttons arrive with the tiles, not 500 ms later
     new MutationObserver((muts) => {
       let tick = false;
       let guide = !document.getElementById("ytpod-guide-entry")?.isConnected;
@@ -3822,14 +3893,9 @@
       }
       if (tick) scheduleTick();
       if (tick && guide && !guideRaf) guideRaf = requestAnimationFrame(() => { guideRaf = 0; runStep(ensureGuideEntries); });
-      if (tick && !wlRaf) wlRaf = requestAnimationFrame(() => {
-        wlRaf = 0;
-        runStep(addWlButtons);
-        if (!cw.el?.isConnected) runStep(ensureContinueWatching); // the row arrives with Home's grid, not 500 ms later
-      });
+      if (tick) scheduleWlButtons();
     }).observe(document.documentElement, { childList: true, subtree: true });
     scheduleTick(); // first pass right away, not only after the next DOM change
-    if (location.pathname === "/") loadContinueWatching(); // start fetching before Home's grid is there
     if (location.hash === HASH) {
       waitFor(() => document.querySelector("#page-manager"), 10000).then(() => openPodcasts({ push: false }));
     }
@@ -3844,6 +3910,7 @@
   // so tiles never flash at YouTube's size first); the rest waits for <body>.
   redirectShorts(); // before the Shorts page has loaded
   injectStyles();
+  if (location.pathname === "/") loadContinueWatching(); // doesn't need the page: have History ready when Home's grid is
   if (document.body) boot();
   else document.addEventListener("DOMContentLoaded", boot, { once: true });
 })();

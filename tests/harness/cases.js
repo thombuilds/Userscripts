@@ -78,6 +78,14 @@ const CASES = [
   { name: "Home when the Continue watching code breaks", patch: ["function drawContinueWatching() {", "function drawContinueWatching() { null.x;"], expects: ["X2", "CW5"], run: async (W) => { await wait(W, 12000); } },
   { name: "Back to Podcasts when the sidebar code breaks", env: { hashMode: "drop" }, patch: ["function ensureGuideEntries() {", "function ensureGuideEntries() { if (document.documentElement.dataset.broken) null.x;"], expects: ["X2"], run: async (W) => {
     await wait(W, 4000); await does(W, "podcasts"); await wait(W, 3000); await does(W, "search"); await wait(W, 6000); W.page.d.documentElement.dataset.broken = "1"; await does(W, "back"); await settle(W); } },
+  { name: "History asked for at once on Home", run: async (W) => { if (!W.count["req:history"]) W.fail("CW10", "not asked for at the start"); await settle(W); } },
+  { name: "tiles that arrived while their page was hidden", env: { quiet: true, churn: false }, expects: ["W1"], run: async (W) => {
+    await wait(W, 6000); const p = W.page; await openWith(W, []); await wait(W, 3000); p.moreGrid("home"); await wait(W, 3000); const n = p.$$("ytd-rich-item-renderer .ytpod-wl").length; p.shownAt = W.now;
+    W.intent = { url: "/" }; p.r.chance = () => true; p.navMs = 0; p.traverse(-1); for (let i = 0; i < 40 && (p.pending || p.shown !== "/"); i++) await wait(W, 50); delete p.r.chance; await wait(W, 700); for (const t of allTiles(p)) if (W.byId.get(idIn(t)).kind === "video" && !t.querySelector(".ytpod-wl")) W.fail("W3", "no button on " + idIn(t)); checkTiles(W, p, p.grid("home"), 0); } },
+  { name: "Home refilled behind the Podcasts page", env: { quiet: true, churn: false }, run: async (W) => {
+    await wait(W, 6000); const p = W.page; await does(W, "podcasts"); await wait(W, 5000); const ts = [...p.grid("home").children].filter((t) => W.byId.get(idIn(t))?.kind === "video" && t.querySelector(".ytpod-wl")), vids = W.videos.filter((v) => v.kind === "video" && !v.years).slice(-ts.length);
+    if (ts.length < 5) throw new Error("no tiles with buttons"); ts.forEach((t, i) => p.fillItem(t, vids[i % vids.length], "lockup")); await wait(W, 3000); press(p, p.$('ytd-guide-entry-renderer a[href="/"]')); await wait(W, 40); if (isOpen(p)) throw new Error("still open");
+    const bad = ts.filter((t) => t.querySelector(".ytpod-wl").dataset.id !== idIn(t)); if (bad.length) W.fail("W1", `${bad.length} of ${ts.length} buttons, 40 ms after closing Podcasts`); } },
   { name: "Podcasts clicked while another page is still loading", run: async (W) => {
     await wait(W, 6000); W.navMs = 1500; await does(W, "video"); await wait(W, 200); await does(W, "podcasts"); await settle(W); } },
   { name: "channels marked in two browser tabs", url: "/#podcasts", run: async (W) => {
@@ -117,7 +125,7 @@ const CASES = [
   { name: "damaged podcast choices ([])", url: "/#podcasts", env: { storage: "damaged", damageKey: "overrides", damageVal: "[]" }, run: async (W) => {
     await wait(W, 8000); await does(W, "mark"); await wait(W, 500); await does(W, "reload"); await wait(W, 800); await settle(W); } },
   { name: "damaged preferences (null)", env: { storage: "damaged", damageKey: "prefs", damageVal: "null" }, run: async (W) => { await wait(W, 3000); } },
-  { name: "IF YouTube updates a reused tile's link before its age", env: { staged: true }, run: async (W) => { await wait(W, 5000); for (let i = 0; i < 6; i++) { await does(W, "chip"); await wait(W, 4000); } } },
+  { name: "a reused tile's link changes before its age", env: { staged: true }, run: async (W) => { await wait(W, 5000); for (let i = 0; i < 6; i++) { await does(W, "chip"); await wait(W, 4000); } } },
   { name: "IF YouTube reuses tiles with no other page activity", env: { quiet: true, churn: false }, run: async (W) => {
     await wait(W, 5000); await does(W, "video"); await wait(W, 12000); const p = W.page; p.rel = p.rel.slice().reverse(); p.drawRelated(); await wait(W, 4000); } },
 ];

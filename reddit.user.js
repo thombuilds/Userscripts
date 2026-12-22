@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.3
+// @version      1.6.4
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -2715,7 +2715,16 @@
     const url = new URL(a.href);
     const sameSite = /(^|\.)reddit\.com$/.test(url.hostname);
     if (!sameSite) a.target = "_blank";
-    else if (url.pathname.includes("/comments/")) a.target = "_self";
+    else if (url.pathname.includes("/comments/")) {
+      // Same host as this page (old. or www.), or the browser refuses to show
+      // it in the pane. People mostly paste www.reddit.com links.
+      if (url.origin !== location.origin) {
+        url.protocol = location.protocol;
+        url.host = location.host;
+        a.href = url.href;
+      }
+      a.target = "_self";
+    }
     else a.target = "_top";
   }
 

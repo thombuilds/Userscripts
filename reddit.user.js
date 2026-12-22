@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.4
+// @version      1.6.5
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -2548,6 +2548,17 @@
     paneFrame.addEventListener("load", onPaneLoad);
   }
 
+  // Point the pane at a page without adding a Back-button entry (setting src
+  // adds one each time), so Back doesn't step through posts you've closed.
+  function loadInPane(url) {
+    paneUrl = url === "about:blank" ? "" : url;
+    try {
+      paneFrame.contentWindow.location.replace(url);
+    } catch (err) {
+      paneFrame.src = url;
+    }
+  }
+
   // `post` may be null (a post that isn't in the list, e.g. an old one
   // opened from Google); the title is then filled in once the pane loads.
   function openInPane(url, post) {
@@ -2562,18 +2573,14 @@
     pane.querySelector(".nw-pane-title").textContent = title ? title.textContent : "";
     pane.querySelector(".nw-pane-open").href = url;
     pane.classList.add("nw-has-post");
-    if (paneUrl !== url) {   // may already be loading
-      paneUrl = url;
-      paneFrame.src = url;
-    }
+    if (paneUrl !== url) loadInPane(url); // may already be loading
   }
 
   function closePane() {
     if (selectedPost) selectedPost.classList.remove("nw-selected");
     selectedPost = null;
     pane.classList.remove("nw-has-post");
-    paneUrl = "";
-    paneFrame.src = "about:blank";
+    loadInPane("about:blank");
   }
 
   // Runs each time the pane finishes loading a page.
@@ -2594,6 +2601,10 @@
       return;
     }
     if (doc.location.href === "about:blank") return; // pane was just closed
+
+    // Links followed inside the pane still add Back entries, so Back can bring
+    // a page back after closing: show it again.
+    pane.classList.add("nw-has-post");
 
     // The pane may have moved to another thread (a /comments/ link clicked
     // inside it), so refresh the bar and the list highlight on every load.

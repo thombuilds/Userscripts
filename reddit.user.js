@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.9
+// @version      1.6.10
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -745,8 +745,8 @@
       border: none !important;                 /* shadow only */
       border-radius: var(--nw-radius) !important;
       box-shadow: var(--nw-shadow);
-      -webkit-backdrop-filter: var(--nw-blur);
-      backdrop-filter: var(--nw-blur);
+      /* No backdrop blur on cards: only the smooth page background is behind
+         them, so it looks the same but costs a lot with hundreds of cards. */
       padding: 12px 14px 10px !important;      /* a little tighter at the bottom */
       margin: 0 0 10px 0 !important;           /* gap between cards */
       position: relative;
@@ -1318,8 +1318,6 @@
       border: none !important;
       border-radius: var(--nw-radius) !important;
       box-shadow: inset 3px 0 0 var(--nw-accent), var(--nw-shadow);
-      -webkit-backdrop-filter: var(--nw-blur);
-      backdrop-filter: var(--nw-blur);
       padding: 12px 14px 10px !important;
       margin: 0 0 10px 0 !important;
       transition: background 0.15s, box-shadow 0.15s;
@@ -1794,8 +1792,6 @@
       border: none !important;
       border-radius: var(--nw-radius) !important;
       box-shadow: var(--nw-shadow);
-      -webkit-backdrop-filter: var(--nw-blur);
-      backdrop-filter: var(--nw-blur);
       padding: 12px 14px 10px !important;
       margin: 0 0 10px 0 !important;
     }
@@ -1996,8 +1992,6 @@
       background: var(--nw-card);
       border-radius: var(--nw-radius);
       box-shadow: var(--nw-shadow);
-      -webkit-backdrop-filter: var(--nw-blur);
-      backdrop-filter: var(--nw-blur);
       transition: background 0.15s, box-shadow 0.15s, opacity 0.15s;
     }
     .nw-search-page .search-result:hover {

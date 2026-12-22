@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.5
+// @version      1.6.6
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -2739,6 +2739,23 @@
     else a.target = "_top";
   }
 
+  // True for a key pressed while typing in a text box.
+  function isTyping(e) {
+    return !!(e.target.closest && e.target.closest("input, textarea, select, [contenteditable]"));
+  }
+
+  // Esc inside the pane closes it. (The list's own Esc handler can't see keys
+  // pressed in here.)
+  function onPaneKeydown(e) {
+    if (e.key !== "Escape" || e.defaultPrevented || isTyping(e)) return;
+    try {
+      const close = window.parent.document.querySelector(".nw-pane-close");
+      if (!close) return;
+      close.click();
+      window.parent.focus();   // so the next key goes to the list
+    } catch (err) { /* framed by another site: nothing to close */ }
+  }
+
   /* ---------- 3g. Favorites sidebar --------------------------------- */
   // A fixed column on the right with your favorite subreddits. The search box
   // filters the list; pressing Enter opens the single match, or r/<typed>.
@@ -3803,7 +3820,10 @@
     setupSearchFilters();
     if (IS_SEARCH) document.addEventListener("click", onSearchResultClick);
     setupInfiniteScroll();
-    if (IN_PANE) document.addEventListener("click", onPaneLinkClick);
+    if (IN_PANE) {
+      document.addEventListener("click", onPaneLinkClick);
+      document.addEventListener("keydown", onPaneKeydown);
+    }
     setupArticleReader();
 
     // New posts (infinite scroll from extensions) and "load more comments"

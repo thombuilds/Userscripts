@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.11
+// @version      1.6.12
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -2657,8 +2657,10 @@
       // We were redirected here for a post but can't show the split view
       // (private/NSFW-gated subreddit, empty list…): go back to the post.
       // The referrer is now Reddit, so this doesn't redirect again.
-      const pending = takePendingPost();
-      if (pending && !IN_PANE) location.replace(pending.url);
+      // (Not from inside the pane: it shares this storage with the list, which
+      // still needs the entry to highlight the post.)
+      const pending = IN_PANE ? null : takePendingPost();
+      if (pending) location.replace(pending.url);
       return;
     }
 

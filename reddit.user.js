@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.6
+// @version      1.6.7
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -2671,7 +2671,7 @@
     buildPane();
     document.addEventListener("click", onListClick);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && pane.classList.contains("nw-has-post")) closePane();
+      if (e.key === "Escape" && !isTyping(e) && pane.classList.contains("nw-has-post")) closePane();
     });
 
     // Turn split view on/off as the window is resized.

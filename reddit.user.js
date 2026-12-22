@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.15
+// @version      1.6.16
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -3800,14 +3800,31 @@
     return !!document.querySelector("#header") && !document.querySelector("shreddit-app");
   }
 
+  function removeStyles() {
+    styleEl.remove();
+    earlyStyle.remove();
+    if (headWatcher) headWatcher.disconnect();
+  }
+
+  // While a www. page is still loading: the moment the new design's
+  // <shreddit-app> appears, take our styles out instead of waiting for the
+  // whole page. (They go in before we can tell which design it is.)
+  function watchForNewDesign() {
+    if (location.hostname === "old.reddit.com") return;
+    const apps = document.getElementsByTagName("shreddit-app"); // updates itself
+    const watcher = new MutationObserver(() => {
+      if (!apps.length) return;
+      watcher.disconnect();
+      removeStyles();
+    });
+    watcher.observe(document.documentElement, { childList: true, subtree: true });
+    document.addEventListener("DOMContentLoaded", () => watcher.disconnect());
+  }
+
   function init() {
-    // On the new design: undo everything and stop. (You may see a brief flash
-    // of our styles first, because the CSS goes in before we can tell which
-    // design it is.)
+    // On the new design: undo everything and stop.
     if (!isOldReddit()) {
-      styleEl.remove();
-      earlyStyle.remove();
-      if (headWatcher) headWatcher.disconnect();
+      removeStyles();
       return;
     }
 
@@ -3854,6 +3871,7 @@
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
+    watchForNewDesign();
   } else {
     init();
   }

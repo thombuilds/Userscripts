@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.12
+// @version      1.6.13
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -2754,7 +2754,7 @@
 
   /* ---------- 3g. Favorites sidebar --------------------------------- */
   // A fixed column on the right with your favorite subreddits. The search box
-  // filters the list; pressing Enter opens the single match, or r/<typed>.
+  // filters the list; Enter opens the one favorite starting with it, or r/<typed>.
   // Drag rows to reorder, hover → × to remove, ☆ in the header to add.
 
   // Same name → same color every time (a simple hash turned into a hue).
@@ -2938,7 +2938,9 @@
       if (e.key !== "Enter") return;
       const q = search.value.trim().replace(/^\/?r\//i, "");
       if (!q) return;
-      const matches = visibleLinks();
+      // Only names that start with it: "box" → Boxing, but "news" → r/news,
+      // not r/worldnews.
+      const matches = visibleLinks().filter((a) => a.dataset.name.startsWith(q.toLowerCase()));
       location.href = matches.length === 1 ? matches[0].href : `/r/${encodeURIComponent(q)}/`;
     });
 

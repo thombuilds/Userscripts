@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.7
+// @version      1.6.8
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -3509,6 +3509,7 @@
         method: "GET",
         url,
         timeout: 15000,
+        anonymous: true,   // no cookies: the poster picks this address, not you (Chrome; Safari's app ignores it)
         headers: { Accept: "text/html,application/xhtml+xml" },
         onload: (r) => (r.status >= 200 && r.status < 400 ? resolve(r) : reject(new Error(`HTTP ${r.status}`))),
         onerror: () => reject(new Error("network error")),

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.2
+// @version      1.6.3
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -2510,6 +2510,7 @@
 
   let pane = null;      // the right-hand pane element
   let paneFrame = null; // the <iframe> inside it
+  let paneUrl = "";     // the page it's on (its src doesn't follow links clicked inside it)
   let selectedPost = null;
 
   function isListingPage() {
@@ -2561,25 +2562,30 @@
     pane.querySelector(".nw-pane-title").textContent = title ? title.textContent : "";
     pane.querySelector(".nw-pane-open").href = url;
     pane.classList.add("nw-has-post");
-    if (paneFrame.src !== url) paneFrame.src = url; // may already be loading
+    if (paneUrl !== url) {   // may already be loading
+      paneUrl = url;
+      paneFrame.src = url;
+    }
   }
 
   function closePane() {
     if (selectedPost) selectedPost.classList.remove("nw-selected");
     selectedPost = null;
     pane.classList.remove("nw-has-post");
+    paneUrl = "";
     paneFrame.src = "about:blank";
   }
 
   // Runs each time the pane finishes loading a page.
   function onPaneLoad() {
-    let doc;
+    let doc = null;
     try {
       doc = paneFrame.contentDocument; // works because it's the same site
-    } catch (err) {
-      return;
-    }
-    if (!doc || !doc.documentElement) return;
+    } catch (err) { /* another site: handled below */ }
+    // Nothing usable loaded: forget the address, so clicking the post retries.
+    const loaded = doc && doc.documentElement ? doc.location.href : "";
+    paneUrl = loaded === "about:blank" ? "" : loaded;
+    if (!loaded) return;
 
     // If Reddit refused to be embedded, the frame stays blank: say so.
     if (pane.classList.contains("nw-has-post") && doc.location.href === "about:blank") {

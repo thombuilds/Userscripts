@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.13
+// @version      1.6.14
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -140,7 +140,8 @@
   // Guess the layout right away (from the URL and window width), so the page
   // doesn't render centered first and then jump left. Section 3e/3g correct
   // the guess once the page has loaded.
-  const NOT_A_LISTING = /\/(comments|prefs|message|submit|wiki|settings|login|register|search)\b/i;
+  // (/about/ has a few real post lists, for moderators: modqueue, reports…)
+  const NOT_A_LISTING = /\/(comments|prefs|message|submit|wiki|settings|login|register|search|over18)\b|^\/subreddits\b|^\/r\/[^/]+\/about\/(?!modqueue|reports|spam|unmoderated|edited)/i;
   if (!IN_PANE) {
     const wideFor = (px) => window.matchMedia(`(min-width: ${px}px)`).matches;
     if (CONFIG.splitView && !NOT_A_LISTING.test(location.pathname) && wideFor(CONFIG.splitMinWidth)) {

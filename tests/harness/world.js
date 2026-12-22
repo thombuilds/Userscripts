@@ -151,6 +151,7 @@ class World {
       const ageText = (r.chance(0.1) ? "Streamed " : "") + (r.chance(0.6) ? `${n} ${unit}${n > 1 ? "s" : ""} ago` : `${n}${short} ago`);
       const v = { id, kind, title, kw, ch, dur, ageText, ageSec: n * { hour: 3600, day: 86400, week: 604800, month: 2592000, year: 31536000 }[unit], years: unit === "year" ? n : 0, badge: r.chance(0.03), views: `${r.int(1, 999)}K views` };
       if (kind === "upcoming" || kind === "mix") { v.ageText = ""; v.years = 0; }
+      if (kind === "upcoming") v.title = "Live podcast tomorrow"; // would count as a podcast by its title
       if (kind === "live") { v.ageText = ""; v.years = 0; v.ageSec = null; }
       this.videos.push(v); this.byId.set(id, v); return v;
     };
@@ -211,6 +212,7 @@ class World {
     if (progress) overlays.push({ thumbnailOverlayProgressBarViewModel: { startPercent: progress } });
     const rows = [{ metadataParts: [{ text: { content: v.ch.name, commandRuns: [{ onTap: { innertubeCommand: { browseEndpoint: { canonicalBaseUrl: v.ch.url } } } }] } }] },
       { metadataParts: [{ text: { content: v.kind === "live" ? "1.2K watching" : v.views } }, ...(v.ageText ? [{ text: { content: v.ageText } }] : [])] }];
+    if (v.kind === "upcoming") { overlays[0].thumbnailOverlayBadgeViewModel.thumbnailBadges[0].thumbnailBadgeViewModel.text = "Upcoming"; rows[1].metadataParts = [{ text: { content: "Scheduled for 12/25/26, 6:00 PM" } }]; }
     if (v.badge) rows.push({ badges: [{ badgeViewModel: { badgeText: "Podcast" } }] });
     return { lockupViewModel: { contentId: v.id, contentType: v.kind === "mix" ? "LOCKUP_CONTENT_TYPE_PLAYLIST" : "LOCKUP_CONTENT_TYPE_VIDEO",
       contentImage: { thumbnailViewModel: { image: { sources: [{ url: "x" }] }, overlays } },
@@ -230,7 +232,7 @@ class World {
   }
   entry(v, progress, style) {
     if (v.kind === "short") return { shortsLockupViewModel: { entityId: v.id, onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: v.id } } } } };
-    if (v.kind === "upcoming") return this.renderer(v, 0);
+    if (v.kind === "upcoming") return style === "classic" ? this.renderer(v, 0) : this.lockup(v, 0);
     if (v.kind === "mix") return this.lockup(v, 0);
     return style === "classic" ? this.renderer(v, progress) : this.lockup(v, progress);
   }
@@ -253,7 +255,7 @@ class World {
     if (r.chance(0.4)) items.splice(r.int(0, items.length), 0, { richItemRenderer: { content: { adSlotRenderer: { x: this.renderer(this.playable[0], 0) } } } });
     if (next) items.push({ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: next } } } });
     const json = n === 0 ? { contents: { richGridRenderer: { contents: items } } } : { onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: items } }] };
-    return { json, truth: { kind: feed.kind, fresh: n === 0, ids: vids.filter((v) => ["video", "live"].includes(v.kind)).map((v) => v.id), next, token: n ? `tok:${feed.s}:${n}` : null } };
+    return { json, truth: { kind: feed.kind, s: feed.s, fresh: n === 0, ids: vids.filter((v) => ["video", "live"].includes(v.kind)).map((v) => v.id), next, token: n ? `tok:${feed.s}:${n}` : null } };
   }
   html(json) {
     const cfg = `<script>ytcfg.set({"INNERTUBE_CONTEXT":{"client":{"clientVersion":"2.2026","visitorData":"v}{"}},"INNERTUBE_API_KEY":"k","SESSION_INDEX":0});</script>`;

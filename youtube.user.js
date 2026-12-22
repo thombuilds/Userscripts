@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.18.3
+// @version      1.18.4
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -105,6 +105,7 @@
     pagesPerLoad: 3,
 
     // Re-fetch the feeds on opening the page if the last fetch is older than this.
+    // (Coming Back to it keeps your place: see ensureFeedsLoaded.)
     refetchAfterMinutes: 10,
 
     // URL hash of the Podcasts page (youtube.com/#podcasts).
@@ -197,7 +198,7 @@
     debug: false,
   };
 
-  const VERSION = "1.18.3"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.18.4"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -228,6 +229,7 @@
   };
 
   // Saved data can be damaged or from an older version: anything of the wrong kind counts as empty.
+  const normName = (s) => String(s || "").trim().toLowerCase();
   const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
   const asObj = (x) => (isObj(x) ? x : {});
   const pickEntries = (x, ok) => Object.fromEntries(Object.entries(asObj(x)).filter(([, v]) => ok(v)));
@@ -238,7 +240,14 @@
   const isMark = (x) => x === "pod" || x === "not" || x === "none";
   function readOverrides() {
     const o = asObj(store.get("overrides", null));
-    return { ...o, videos: pickEntries(o.videos, isMark), channels: pickEntries(o.channels, isMark), info: pickEntries(o.info, isObj) };
+    const out = { ...o, videos: pickEntries(o.videos, isMark), channels: pickEntries(o.channels, isMark), info: pickEntries(o.info, isObj) };
+    // Before 1.18.4 a mark was saved under the channel's handle and also its name,
+    // which marked every other channel with that name too: keep only the handle.
+    for (const [key, info] of Object.entries(out.info)) {
+      const name = normName(info.name);
+      if (key.startsWith("@") && name !== key && out.channels[name] && out.channels[name] === out.channels[key]) delete out.channels[name];
+    }
+    return out;
   }
   let overrides = readOverrides();
   const saveOverrides = () => store.set("overrides", overrides);
@@ -380,8 +389,6 @@
     return "";
   }
 
-  const normName = (s) => (s || "").trim().toLowerCase();
-
   function waitFor(fn, timeout = 10000) {
     return new Promise((resolve) => {
       const t0 = Date.now();
@@ -482,6 +489,9 @@
       if (o.badgeViewModel) badgeTexts.push(textOf(o.badgeViewModel.badgeText));
       return false;
     });
+
+    // Scheduled premieres / streams: not watchable yet. English UI only.
+    if (badgeTexts.some((t) => /^upcoming$/i.test(t.trim())) || parts.some((t) => /^(?:scheduled for|premieres)\b.*\d/i.test(t))) return null;
 
     return makeVideo({
       id: l.contentId,
@@ -610,11 +620,20 @@
    *    podcastChannels → YouTube "Podcast" badge → duration → title keywords.
    * ==================================================================== */
 
+  /**
+   * What a channel can be listed under: its @handle, then its name. Different
+   * channels can share a name, so your marks are saved under the handle
+   * (mainKey) whenever it's known. Names are for the script's lists, and for
+   * marks and videos that come without a handle.
+   */
   function channelKeys(v) {
-    const keys = [normName(v.channel)];
-    const handle = channelHandle(v);
-    if (handle) keys.push(normName(handle));
-    return keys.filter(Boolean);
+    const name = normName(v.channel);
+    return [normName(channelHandle(v)) || handleNamed(name), name].filter(Boolean);
+  }
+
+  /** The handle of a channel you marked, by its name; "" if there's none. */
+  function handleNamed(name) {
+    return (name && Object.keys(overrides.info).find((k) => k.startsWith("@") && normName(overrides.info[k].name) === name)) || "";
   }
 
   /** "@handle" from the channel URL, or "". */
@@ -623,8 +642,8 @@
     return m ? decodeURIComponent(m[1]) : "";
   }
 
-  /** The key a channel is listed under: its @handle if known, else its name. */
-  const mainKey = (v) => normName(channelHandle(v) || v.channel);
+  /** The key a channel's mark is saved under: its @handle if known, else its name. */
+  const mainKey = (v) => channelKeys(v)[0] || "";
 
   const inList = (list, v) => {
     const keys = channelKeys(v);
@@ -671,14 +690,26 @@
   function rememberChannel(v) {
     const key = mainKey(v);
     if (!key) return false;
-    const info = { name: v.channel || "", handle: channelHandle(v) };
+    const info = { name: v.channel || "", handle: channelHandle(v) || (key.startsWith("@") ? overrides.info[key]?.handle || key : "") };
     const old = overrides.info[key];
     if (old && old.name === info.name && old.handle === info.handle) return false;
     overrides.info[key] = info;
     return true;
   }
 
-  /** Drop your choices for these channel keys; where the script lists one, store "none" so it stays off. */
+  /** Drop your choice for this video's channel; if the script lists it, store "none" so it stays off. */
+  function clearChannel(v) {
+    const keys = channelKeys(v); // before the info goes: a missing handle is looked up there
+    for (const k of keys) if (k === keys[0] || overrides.channels[k] !== "none") delete overrides.channels[k];
+    const info = overrides.info[keys[0]] || { name: v.channel || "", handle: channelHandle(v) };
+    delete overrides.info[keys[0]];
+    if (!overrides.channels[keys[1]] && keys.some((k) => scriptMarks[k])) {
+      overrides.channels[keys[0]] = "none";
+      overrides.info[keys[0]] = info;
+    }
+  }
+
+  /** The same for an entry of the Marked channels list, under every key it's known by. */
   function clearChannelKeys(keys) {
     for (const k of keys) {
       delete overrides.channels[k];
@@ -721,7 +752,7 @@
       if (current?.val === val) {
         // Toggle off whatever made this button "on".
         if (current.scope === "video") delete overrides.videos[v.id];
-        else clearChannelKeys(channelKeys(v));
+        else clearChannel(v);
         return "Override cleared";
       }
       delete overrides.videos[v.id];
@@ -729,8 +760,11 @@
         overrides.videos[v.id] = val;
         return `This video → ${val === "pod" ? "always podcast" : "not a podcast"}`;
       }
-      clearChannelKeys(channelKeys(v));
-      for (const k of channelKeys(v)) overrides.channels[k] = val;
+      const key = mainKey(v);
+      const info = overrides.info[key];
+      clearChannel(v);
+      if (key) overrides.channels[key] = val;
+      if (info) overrides.info[key] = info;
       rememberChannel(v);
       return `${v.channel || "Channel"} → ${val === "pod" ? "always podcast" : "not a podcast"}`;
     });
@@ -776,7 +810,7 @@
     const list = val === "pod" ? CONFIG.podcastChannels : CONFIG.notPodcastChannels;
     for (const x of list) {
       const k = normName(x);
-      const mine = overrides.channels[k];
+      const mine = overrides.channels[k] ?? overrides.channels[alias[k]];
       if (scriptMarks[k] === val && (!mine || mine === val)) add(k, x.trim(), true);
     }
     const out = [...byKey.values()].map((e) => ({ ...e, keys: [...e.keys] }));
@@ -909,7 +943,9 @@
     return res.json();
   }
 
-  const newFeed = (path) => ({ path, items: new Map(), token: null, loading: false, error: null, fetchedAt: 0, baseTime: 0, dryAutoLoads: 0 });
+  // loading: false, or what's being loaded: "first" (a new first page), "more" or "top" (see refreshOnTop).
+  // again: you clicked Refresh meanwhile, so load a new first page after that.
+  const newFeed = (path) => ({ path, items: new Map(), token: null, loading: false, again: false, error: null, fetchedAt: 0, baseTime: 0, dryAutoLoads: 0 });
 
   const state = {
     open: false,
@@ -923,11 +959,15 @@
    * Either way, keep fetching continuation pages until minNewPerLoad new
    * podcasts turn up or pagesPerLoad pages have been fetched.
    * auto=true: triggered by scrolling (see maybeAutoLoad).
+   * top=true: only add what's new on top of the list (see refreshOnTop).
    */
-  async function loadFeed(kind, { more = false, auto = false } = {}) {
+  async function loadFeed(kind, { more = false, auto = false, top = false } = {}) {
     const f = state.feeds[kind];
-    if (f.loading) return;
-    f.loading = true;
+    if (f.loading) {
+      if (!more && !top && f.loading !== "first") f.again = true;
+      return;
+    }
+    f.loading = top ? "top" : more ? "more" : "first";
     f.error = null;
     render();
     let newPods = 0;
@@ -935,14 +975,18 @@
       for (const v of videos) {
         if (f.items.has(v.id)) continue;
         v.order = ++state.order;
-        v.publishedAt = ageToTimestamp(v.publishedText, f.baseTime);
-        v.publishedUnit = ageUnit(v.publishedText);
+        stampAge(v, f.baseTime);
         f.items.set(v.id, v);
         if (classify(v).isPodcast) newPods++;
       }
     };
     try {
       let pages = 0;
+      if (top) {
+        await refreshOnTop(f);
+        renderInPlace();
+        return;
+      }
       if (!more) {
         const data = await fetchInitialData(f.path);
         f.items = new Map();
@@ -955,7 +999,7 @@
           throw new Error(kind === "subs" ? "No videos found. Are you signed in?" : "No videos found on Home.");
         render();
       }
-      while (f.token && pages < CONFIG.pagesPerLoad && newPods < CONFIG.minNewPerLoad) {
+      while (f.token && pages < CONFIG.pagesPerLoad && newPods < CONFIG.minNewPerLoad && !f.again) {
         const { videos, token } = collectVideos(await fetchContinuation(f.token));
         f.token = token;
         ingest(videos);
@@ -965,15 +1009,57 @@
       }
     } catch (e) {
       console.warn("[YT Podcasts]", kind, e);
-      f.error = e.message || String(e);
+      if (!top) f.error = e.message || String(e); // else the list is still there, just not updated
     } finally {
       f.loading = false;
       // Several automatic loads in a row with no podcasts: stop auto-loading
       // (the button still works, and clicking it re-enables auto-loading).
       f.dryAutoLoads = auto && newPods === 0 ? f.dryAutoLoads + 1 : 0;
+      const again = f.again;
+      f.again = false;
       render();
-      setTimeout(maybeAutoLoad, 300); // still at the bottom (or page not full yet)? keep going
+      if (again) loadFeed(kind);
+      else setTimeout(maybeAutoLoad, 300); // still at the bottom (or page not full yet)? keep going
     }
+  }
+
+  function stampAge(v, base) {
+    v.publishedAt = ageToTimestamp(v.publishedText, base);
+    v.publishedUnit = ageUnit(v.publishedText);
+  }
+
+  /**
+   * You came Back to an old list: fetch the newest page and put it on top, so
+   * your place further down stays. "Load more" still continues where the old
+   * list ended. If the new pages don't reach the old list (within
+   * pagesPerLoad), there would be a gap, so they replace it.
+   */
+  async function refreshOnTop(f) {
+    let { videos, token } = collectVideos(await fetchInitialData(f.path));
+    if (!videos.length) return;
+    const base = Date.now();
+    const fresh = new Map();
+    const meets = () => {
+      for (const v of videos) {
+        stampAge(v, base);
+        if (!fresh.has(v.id)) fresh.set(v.id, v);
+      }
+      // The feed is newest first, so nothing new comes after a video we had. Live ones (no upload time) can be anywhere.
+      return videos.some((v) => v.publishedAt != null && f.items.has(v.id));
+    };
+    let joined = meets();
+    for (let pages = 1; !joined && token && pages < CONFIG.pagesPerLoad; pages++) {
+      ({ videos, token } = collectVideos(await fetchContinuation(token)));
+      joined = meets();
+    }
+    const old = joined ? [...f.items.values()].filter((v) => !fresh.has(v.id)) : [];
+    if (!joined) {
+      f.token = token;
+      f.baseTime = base;
+    }
+    f.items = new Map([...fresh.values(), ...old].map((v) => [v.id, v]));
+    for (const v of f.items.values()) v.order = ++state.order;
+    f.fetchedAt = base;
   }
 
   /** Infinite scroll: load more for the visible tab when you're near the bottom of our page. */
@@ -985,11 +1071,18 @@
     loadFeed(prefs.tab === "subs" ? "subs" : "home", { more: true, auto: true });
   }
 
-  function ensureFeedsLoaded(force = false) {
+  /**
+   * force: you clicked Refresh. back: you came Back to the page (from a video,
+   * say), so your place in the lists matters: Subscriptions only gets what's
+   * new on top, and Recommended (different every time) stays as you left it.
+   */
+  function ensureFeedsLoaded({ force = false, back = false } = {}) {
     const staleMs = CONFIG.refetchAfterMinutes * 60000;
     for (const kind of ["subs", "home"]) {
       const f = state.feeds[kind];
-      if (force || !f.fetchedAt || Date.now() - f.fetchedAt > staleMs) loadFeed(kind);
+      const stale = Date.now() - f.fetchedAt > staleMs;
+      if (force || !f.fetchedAt || (stale && !back)) loadFeed(kind);
+      else if (stale && kind === "subs") loadFeed(kind, { top: true });
     }
   }
 
@@ -1062,7 +1155,7 @@
     html.ytpod-open #frosted-glass { height: var(--ytd-masthead-height, 56px) !important; }
     #ytpod-page {
       position: fixed; top: 56px; left: 0; right: 0; bottom: 0; z-index: 1000;
-      overflow-y: auto; overscroll-behavior: contain;
+      overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; /* renderInPlace does that */
       background: var(--ytpod-bg); color: var(--ytpod-text); font-family: Roboto, Arial, sans-serif;
       padding: 16px 24px 80px; box-sizing: border-box;
     }
@@ -1372,7 +1465,7 @@
         h("h1", {}, podcastIcon(), "Podcasts", h("span", { class: "ytpod-version", title: "Script version" }, "v" + VERSION)),
         h("div", { class: "ytpod-head-actions" },
           markedBtn,
-          h("button", { class: "ytpod-btn ytpod-big", onclick: () => ensureFeedsLoaded(true) }, "Refresh"))),
+          h("button", { class: "ytpod-btn ytpod-big", onclick: () => ensureFeedsLoaded({ force: true }) }, "Refresh"))),
       h("div", { class: "ytpod-tabs" }, buildTab("subs"), buildTab("rec")),
       buildSection("subs"),
       buildSection("rec"));
@@ -1486,21 +1579,44 @@
     renderSection("rec", rec, state.feeds.home);
     markedBtn.textContent = `Not podcasts (${markedChannels("not").length})`;
     if (markedDialog) renderMarked();
-    ensureGuideEntries();
+    runStep(ensureGuideEntries);
   }
 
-  /** Channels marked before 1.9 have no saved name/handle; fill it in when one of their videos shows up. */
+  /** render(), but the tile at the top of the screen stays where it is when others go in above it. */
+  function renderInPlace() {
+    if (!pageEl || !state.open) return;
+    const s = sections[prefs.tab];
+    const top = pageEl.getBoundingClientRect().top;
+    const first = pageEl.scrollTop > 0 && [...s.grid.children].find((el) => el.getBoundingClientRect().bottom > top);
+    const id = first && [...s.tileCache].find(([, t]) => t.el === first)?.[0];
+    const y = first && first.getBoundingClientRect().top;
+    render();
+    const el = id && s.tileCache.get(id)?.el; // may be a new element
+    if (el?.isConnected) pageEl.scrollTop += el.getBoundingClientRect().top - y;
+  }
+
+  /**
+   * Marks saved without the channel's name/handle (before 1.9, or from a video
+   * that came without a handle): fill it in when one of its videos shows up,
+   * and move a mark saved under the name to the handle.
+   */
   function backfillChannelInfo(list) {
-    const missing = ({ v }) => !overrides.info[mainKey(v)] && channelKeys(v).some((k) => overrides.channels[k] === "pod" || overrides.channels[k] === "not");
+    const isSet = (k) => overrides.channels[k] === "pod" || overrides.channels[k] === "not";
+    const missing = ({ v }) => {
+      const [key, name] = channelKeys(v);
+      return isSet(key) ? !overrides.info[key] : !!name && !overrides.channels[key] && isSet(name);
+    };
     if (!list.some(missing)) return;
     overrides = readOverrides(); // another tab may have saved choices since
     let changed = false;
     for (const { v } of list) {
       if (!missing({ v })) continue;
-      const keys = channelKeys(v);
-      // Old marks may be saved under the name only: give the handle the same value.
-      const val = keys.map((k) => overrides.channels[k]).find((x) => x === "pod" || x === "not");
-      for (const k of keys) overrides.channels[k] ||= val;
+      const [key, name] = channelKeys(v);
+      if (!isSet(key)) {
+        overrides.channels[key] = overrides.channels[name];
+        delete overrides.channels[name];
+        delete overrides.info[name];
+      }
       changed = rememberChannel(v) || changed;
     }
     if (changed) saveOverrides();
@@ -1610,8 +1726,20 @@
   /** Everything a tile shows that can change; same string → the cached tile is still right. */
   function tileSig({ v, cls }) {
     const ov = overrideFor(v);
-    return JSON.stringify([ov?.val, ov?.scope, cls.reason, v.progress, v.title, v.publishedText, v.publishedAt,
+    return JSON.stringify([ov?.val, ov?.scope, cls.reason, v.progress, v.title, whenText(v),
       v.channel, v.channelUrl, v.viewsText, v.durationText, CONFIG.overrideScope]);
+  }
+
+  const showsDate = (v) => ["hour", "day", "week"].includes(v.publishedUnit);
+  /**
+   * Upload time: "3 days ago · Nov 18" (approximate: YouTube only gives "3d ago").
+   * The date only for hours/days/weeks; from "1 month ago" on it would look
+   * far more exact than it is, so just the "N months ago" text.
+   */
+  function whenText(v) {
+    if (v.publishedAt == null) return v.publishedText;
+    const streamed = /^streamed/i.test(v.publishedText || "") ? "Streamed " : "";
+    return `${streamed}${formatAgo(Date.now() - v.publishedAt)}${showsDate(v) ? ` · ${shortDate(v.publishedAt)}` : ""}`;
   }
 
   function renderTile({ v, cls }) {
@@ -1620,19 +1748,12 @@
     const progress = Math.min(100, v.progress || 0);
     const scopeText = CONFIG.overrideScope === "video" ? "this video" : "this channel";
     const otherText = CONFIG.overrideScope === "video" ? "the whole channel" : "this video only";
-    // Upload time: "3 days ago · Nov 18" (approximate: YouTube only gives "3d ago").
-    // The date only for hours/days/weeks; from "1 month ago" on it would look
-    // far more exact than it is, so just the "N months ago" text.
-    const streamed = /^streamed/i.test(v.publishedText || "") ? "Streamed " : "";
-    const showDate = ["hour", "day", "week"].includes(v.publishedUnit);
-    const when = v.publishedAt != null
-      ? `${streamed}${formatAgo(Date.now() - v.publishedAt)}${showDate ? ` · ${shortDate(v.publishedAt)}` : ""}`
-      : v.publishedText;
+    const when = whenText(v);
     const whenTitle = v.publishedAt == null ? null
-      : showDate ? `Uploaded around ${new Date(v.publishedAt).toLocaleString()}` : v.publishedText || null;
+      : showsDate(v) ? `Uploaded around ${new Date(v.publishedAt).toLocaleString()}` : v.publishedText || null;
 
     // Watched videos are never hidden; they just get the red progress bar.
-    return h("div", { class: "ytpod-tile" },
+    return h("div", { class: "ytpod-tile ytpod-wl-host" },
       h("a", { class: "ytpod-thumb" + (progress > 0 ? " ytpod-has-prog" : ""), href: url, onclick: (e) => onWatchClick(e, v) },
         h("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", loading: "lazy" }),
         v.durationText && h("span", { class: "ytpod-dur" }, v.durationText),
@@ -1643,6 +1764,7 @@
           v.channelUrl ? h("a", { href: v.channelUrl }, v.channel) : v.channel,
           [v.viewsText, when].filter(Boolean).map((t, i) => (i || v.channel ? " • " : "") + t).join("")),
         h("div", { class: "ytpod-actions" },
+          wlButton(v.id),
           h("button", {
             class: "ytpod-btn" + (ov?.val === "pod" ? " ytpod-on" : ""),
             title: `Always treat ${scopeText} as a podcast. Option-click: ${otherText}. Click again to undo.`,
@@ -1704,7 +1826,7 @@
     }
     mountPage();
     if (push) pageEl.scrollTop = 0; // fresh open from the sidebar; Back keeps your place
-    ensureFeedsLoaded();
+    ensureFeedsLoaded({ back: !push });
     render();
   }
 
@@ -1714,7 +1836,7 @@
     state.open = false;
     clearInterval(state.posTimer);
     document.documentElement.classList.remove("ytpod-open");
-    ensureGuideEntries();
+    runStep(ensureGuideEntries);
     if (restoreScroll) requestAnimationFrame(() => window.scrollTo(0, state.savedScroll));
   }
 
@@ -1814,11 +1936,12 @@
     navStartedAt = 0;
     loadedVideoId = addressVideoId();
     closeCwMenu();
-    redirectShorts();
-    syncSideWheel();
+    // Each on its own: if one breaks, the Podcasts page must still open / close below.
+    runStep(redirectShorts);
+    runStep(syncSideWheel);
     if (location.pathname === "/") loadContinueWatching();
-    ensureGuideEntries();
-    if (location.pathname.startsWith("/watch")) applyHighestQuality();
+    runStep(ensureGuideEntries);
+    if (location.pathname.startsWith("/watch")) runStep(applyHighestQuality);
     if (location.hash === HASH || Date.now() < reopenUntil) {
       if (location.hash !== HASH) history.replaceState(history.state, "", urlWithoutHash() + HASH);
       openPodcasts({ push: false });
@@ -1857,7 +1980,7 @@
       openPodcasts();
       return;
     }
-    if (!state.open) return;
+    if (!state.open || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return; // new tab: this one stays as it is
     const link = target.closest("a[href]");
     if (link && link.closest("ytd-guide-renderer, ytd-mini-guide-renderer, ytd-topbar-logo-renderer")) {
       reopenUntil = 0;
@@ -1962,10 +2085,17 @@
    * which the player reads at start-up. UNSURE: that key's format.
    */
   let qualityDoneFor = "";
+  let qualityTimer = 0;
   function applyHighestQuality(attempt = 0) {
+    clearTimeout(qualityTimer);
     if (!CONFIG.forceHighestQuality) return;
     const p = document.getElementById("movie_player");
     if (!p || typeof p.getAvailableQualityLevels !== "function") return; // content world / no player
+    // During an ad the levels can be the ad's: wait for the video itself. UNSURE: class name
+    if (p.classList.contains("ad-showing")) {
+      if (location.pathname.startsWith("/watch")) qualityTimer = setTimeout(applyHighestQuality, 1000);
+      return;
+    }
     let vid = "";
     try {
       vid = p.getVideoData?.()?.video_id || "";
@@ -1975,7 +2105,7 @@
     if (!vid || vid === qualityDoneFor) return;
     const levels = (p.getAvailableQualityLevels() || []).filter((q) => q !== "auto");
     if (!levels.length) {
-      if (attempt < 20) setTimeout(() => applyHighestQuality(attempt + 1), 500); // not known yet
+      if (attempt < 20) qualityTimer = setTimeout(() => applyHighestQuality(attempt + 1), 500); // not known yet
       return;
     }
     // Best first. With a cap, the best one not above it (or the lowest, if all are above).
@@ -2547,8 +2677,8 @@
 
   /** Called on every new video (loadeddata) and on each tick: switch state to the current video. */
   function sbSync(video) {
-    if (!CONFIG.sponsorBlock || !location.pathname.startsWith("/watch")) return;
-    video ||= document.querySelector("#movie_player video");
+    if (!CONFIG.sponsorBlock) return;
+    video ||= document.querySelector("#movie_player video"); // also the mini player on other pages
     if (!video) return;
     sbAttach(video);
     // During an ad the player may report the ad's video id; keep the real video's state. UNSURE: class name
@@ -2614,7 +2744,10 @@
 
   /** Skip if playback is inside a segment we should skip; then plan the next check. */
   function sbCheck(video) {
-    if (!CONFIG.sponsorBlock || !sb.segments.length || sb.videoId !== sbCurrentId()) return;
+    if (!CONFIG.sponsorBlock) return;
+    // Another video than we know of (its start was missed: right after an ad, say).
+    if (sb.videoId !== sbCurrentId()) return sbSync(video);
+    if (!sb.segments.length) return;
     if (video.seeking) return; // the playhead just moved: the "seeking" listener first notes whether that was you
     const player = video.closest(".html5-video-player");
     if (player?.classList.contains("ad-showing")) return; // an ad plays in the same element. UNSURE: class name
@@ -2677,14 +2810,18 @@
    *    A clock button next to each video's three-dots menu toggles the video in your Watch
    *    later playlist (innertube browse/edit_playlist, same call YouTube's
    *    "Save to Watch later" menu item makes). To know which videos are
-   *    already in it, the WL playlist is fetched once and re-fetched when
-   *    older than wlRefreshMs. UNSURE: edit_playlist action names; the
-   *    tile / menu selectors in WL_TILES and WL_MENUS.
+   *    already in it, the WL playlist is fetched once, and again when it's
+   *    older than wlRefreshMs, when you come back to the tab (wlBackMs) and
+   *    after YouTube's own menus changed a playlist. UNSURE: edit_playlist
+   *    action names; the tile / menu selectors in WL_TILES and WL_MENUS.
    * ==================================================================== */
 
   const wl = { ids: new Set(), loadedAt: 0, loading: null, failed: false, busy: new Set(),
-    changed: new Map() }; // id → added? for your clicks while the list is loading
-  const wlRefreshMs = 2 * 60 * 1000;
+    changed: new Map(), // id → added? for your clicks while the list is loading
+    editedAt: 0 }; // when our own last change was done
+  const wlRefreshMs = 15 * 60 * 1000;
+  const wlBackMs = 2 * 60 * 1000; // also how soon to try again after a failure
+  const wlAge = () => Date.now() - wl.loadedAt;
 
   function wlCollectIds(data, ids) {
     let token = null;
@@ -2701,7 +2838,7 @@
 
   function wlLoad(force = false) {
     if (wl.loading) return wl.loading;
-    if (!force && wl.loadedAt && Date.now() - wl.loadedAt < wlRefreshMs) return Promise.resolve();
+    if (!force && (document.hidden || (wl.loadedAt && wlAge() < (wl.failed ? wlBackMs : wlRefreshMs)))) return Promise.resolve();
     wl.changed.clear();
     wl.loading = (async () => {
       const ids = new Set();
@@ -2722,6 +2859,17 @@
     return wl.loading;
   }
 
+  // "Save to Watch later" in YouTube's own menus: we can't see the click, but we
+  // can see its request (and, just after one of our own, ignore that).
+  try {
+    new PerformanceObserver((list) => {
+      if (!wl.loadedAt || wl.busy.size || Date.now() - wl.editedAt < 3000) return;
+      if (list.getEntries().some((e) => e.name.includes("/browse/edit_playlist"))) wlLoad(true);
+    }).observe({ type: "resource" });
+  } catch {
+    /* not supported: the list is just refreshed later */
+  }
+
   function wlVideoId(a) {
     try {
       const u = new URL(a.getAttribute("href") || "", location.origin);
@@ -2729,6 +2877,16 @@
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The video a tile's link is for. A mix or playlist tile also links to its
+   * first video, but there "Watch later" would save just that one: null.
+   * (A video inside a playlist has its place in it, index=, in the link.)
+   */
+  function wlTileId(a) {
+    const id = wlVideoId(a);
+    return id && /[?&]list=/.test(a.getAttribute("href")) && !/[?&]index=/.test(a.getAttribute("href")) ? null : id;
   }
 
   function setWlIcon(btn, on) {
@@ -2742,7 +2900,7 @@
   /** The video in this button's tile right now (YouTube reuses tiles for other videos). */
   function wlButtonId(btn) {
     const a = btn.closest(".ytpod-wl-host")?.querySelector('a[href*="/watch?v="]');
-    return a && wlVideoId(a);
+    return a && wlTileId(a);
   }
 
   function syncWlButtons() {
@@ -2767,7 +2925,7 @@
 
   /** The three-dots menu's "Save to Watch later": only ever saves. */
   async function saveWatchLater(id) {
-    await wlLoad(); // is it in there already?
+    await wlLoad(wlAge() > wlBackMs); // is it in there already?
     if (wl.ids.has(id)) toast("Already in Watch later");
     else toggleWatchLater(id);
   }
@@ -2793,12 +2951,19 @@
       wlRecheck();
     } finally {
       wl.busy.delete(id);
+      wl.editedAt = Date.now();
       syncWlButtons();
     }
   }
 
-  function wlButton() {
-    const btn = h("button", { class: "ytpod-wl", type: "button" });
+  /** id: for our own tiles, which are drawn with the button already in them (syncWlButtons fills in the others). */
+  function wlButton(id) {
+    if (!CONFIG.watchLaterButton) return null;
+    const btn = h("button", { class: "ytpod-wl", type: "button", "data-id": id });
+    if (id) {
+      setWlIcon(btn, wl.ids.has(id));
+      btn.classList.toggle("ytpod-wl-busy", wl.busy.has(id));
+    }
     // Inside a link: keep the click (and the press) from opening the video.
     const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
     btn.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -2830,16 +2995,8 @@
       if (tile.querySelector(".ytpod-wl")) { any = true; continue; } // has its button: the usual case, so checked first
       if (tile.parentElement?.closest(WL_TILES)) continue; // a renderer wrapping a lockup: use the inner one
       const a = tile.querySelector('a[href*="/watch?v="]');
-      if (!a || !wlVideoId(a)) continue;
+      if (!a || !wlTileId(a)) continue;
       any = true;
-      if (tile.matches(".ytpod-tile")) {
-        const actions = tile.querySelector(".ytpod-actions");
-        if (!actions) continue;
-        tile.classList.add("ytpod-wl-host");
-        actions.prepend(wlButton());
-        added = true;
-        continue;
-      }
       let menu = null;
       for (const sel of WL_MENUS) if ((menu = tile.querySelector(sel))) break;
       if (!menu?.parentNode) continue;
@@ -2874,6 +3031,8 @@
       wlLoad();
     }
   }
+
+  const addWlButtons = () => ensureWlButtons(false);
 
   /* ======================================================================
    * 13. SHORTS
@@ -3253,14 +3412,14 @@
       cw.known = true; // don't keep Home hidden waiting for it
     } finally {
       cw.loading = false;
-      ensureContinueWatching();
+      runStep(ensureContinueWatching);
     }
   }
 
   /**
    * A tile that behaves like YouTube's: hover lifts the thumbnail, then a
-   * muted preview plays from where you stopped; Watch later button (added by
-   * ensureWlButtons into .ytpod-actions) and a three-dots menu.
+   * muted preview plays from where you stopped; Watch later button and a
+   * three-dots menu.
    */
   function cwTile(v) {
     const url = `/watch?v=${encodeURIComponent(v.id)}`;
@@ -3269,7 +3428,7 @@
       h("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", loading: "lazy" }),
       v.durationText && h("span", { class: "ytpod-dur" }, v.durationText),
       h("div", { class: "ytpod-prog" }, h("div", { style: { width: progress + "%" } })));
-    const tile = h("div", { class: "ytpod-tile ytpod-cw-tile" },
+    const tile = h("div", { class: "ytpod-tile ytpod-wl-host ytpod-cw-tile" },
       thumb,
       h("div", { class: "ytpod-meta ytpod-cw-meta" },
         h("div", { class: "ytpod-cw-text" },
@@ -3278,6 +3437,7 @@
             v.channelUrl ? h("a", { href: v.channelUrl }, v.channel) : v.channel,
             v.durationSec ? `${v.channel ? " • " : ""}${Math.max(1, Math.round(v.durationSec * (1 - progress / 100) / 60))} min left` : "")),
         h("div", { class: "ytpod-actions" },
+          wlButton(v.id),
           h("button", {
             class: "ytpod-cw-dots", type: "button", title: "More actions", "aria-label": "More actions",
             onclick: (e) => { e.preventDefault(); e.stopPropagation(); cwMenu(e.currentTarget, v); },
@@ -3329,7 +3489,30 @@
     } catch {
       return cwTile(v);
     }
-    return el;
+    // In a box of our own, so YouTube drawing its tile can't touch the ✕.
+    return h("div", { class: "ytpod-cw-cell" }, el,
+      h("button", {
+        class: "ytpod-cw-x", type: "button", title: "Remove from Continue watching", "aria-label": "Remove from Continue watching",
+        onclick: () => cwRemove(v),
+      }, "✕"));
+  }
+
+  /** Take a video out of the row, with Undo. */
+  function cwRemove(v) {
+    store.set("cwHidden", [...cwHidden().filter((id) => id !== v.id), v.id].slice(-200));
+    cw.items = cw.items.filter((x) => x.id !== v.id);
+    store.set("cw", cw.items);
+    // Gone at once, also while the new row is still drawing out of sight.
+    for (const tile of [...cw.grid.children]) {
+      const a = tile.querySelector('a[href*="/watch?v="]');
+      if (a && wlVideoId(a) === v.id) tile.remove();
+    }
+    runStep(ensureContinueWatching);
+    toast("Removed from Continue watching", () => {
+      store.set("cwHidden", cwHidden().filter((id) => id !== v.id));
+      cw.fetchedAt = 0;
+      loadContinueWatching();
+    });
   }
 
   /**
@@ -3364,22 +3547,7 @@
       item("Open in new tab", () => window.open(url, "_blank")),
       v.channelUrl && item("Go to channel", () => { location.href = v.channelUrl; }),
       item("Copy link", () => navigator.clipboard?.writeText(url).then(() => toast("Link copied"))),
-      item("Remove from Continue watching", () => {
-        store.set("cwHidden", [...cwHidden().filter((id) => id !== v.id), v.id].slice(-200));
-        cw.items = cw.items.filter((x) => x.id !== v.id);
-        store.set("cw", cw.items);
-        // Gone at once, also while the new row is still drawing out of sight.
-        for (const tile of [...cw.grid.children]) {
-          const a = tile.querySelector('a[href*="/watch?v="]');
-          if (a && wlVideoId(a) === v.id) tile.remove();
-        }
-        ensureContinueWatching();
-        toast("Removed from Continue watching", () => {
-          store.set("cwHidden", cwHidden().filter((id) => id !== v.id));
-          cw.fetchedAt = 0;
-          loadContinueWatching();
-        });
-      }));
+      item("Remove from Continue watching", () => cwRemove(v)));
     document.body.appendChild(menu);
     const r = btn.getBoundingClientRect();
     const left = Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8);
@@ -3404,11 +3572,24 @@
   }
 
   /** Has YouTube filled in this tile yet (link and title), or is it still a blank shell? */
-  const cwTileDrawn = (el) => !el.classList.contains("ytpod-cw-native") ||
-    (!!el.querySelector('a[href*="/watch?v="]') && el.textContent.replace(/\s+/g, "").length > 0);
+  function cwTileDrawn(cell) {
+    const el = cell.querySelector(".ytpod-cw-native");
+    return !el || (!!el.querySelector('a[href*="/watch?v="]') && el.textContent.replace(/\s+/g, "").length > 0);
+  }
 
-  /** Put (or keep) the row above Home's grid, with the current list. */
+  const showHome = () => document.documentElement.classList.add("ytpod-cw-ready");
+
+  /** Put (or keep) the row above Home's grid, with the current list. If that breaks, Home must still show. */
   function ensureContinueWatching() {
+    try {
+      drawContinueWatching();
+    } catch (e) {
+      showHome();
+      throw e;
+    }
+  }
+
+  function drawContinueWatching() {
     if (!CONFIG.continueWatching) return;
     if (location.pathname !== "/") return; // Home stays in the DOM while hidden: keep the row in it
     const grid = document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer');
@@ -3423,7 +3604,8 @@
     }
     if (cw.native === null) cw.native = inPageWorld();
     // YouTube's tiles didn't draw (no video link after 3 s): use ours from now on.
-    if (cw.native && cw.drawnAt && Date.now() - cw.drawnAt > 3000 &&
+    // Not judged in a background tab, where YouTube may put off drawing (see cwTabShown).
+    if (cw.native && cw.drawnAt && !document.hidden && Date.now() - cw.drawnAt > 3000 &&
         [...cw.grid.children].some((el) => !cwTileDrawn(el))) {
       console.warn("[YT Tweaks] Continue watching: YouTube's tiles didn't render, using simple tiles");
       cw.native = false;
@@ -3453,7 +3635,7 @@
         cw.grid.replaceChildren(...cw.stage.children);
         cw.stage.remove();
         cw.stage = null;
-      } else if (Date.now() - cw.stageAt > 3000) {
+      } else if (Date.now() - cw.stageAt > 3000 && !document.hidden) {
         // YouTube's tiles never filled: keep the old row, use simple tiles from now on.
         console.warn("[YT Tweaks] Continue watching: YouTube's tiles didn't render, using simple tiles");
         cw.stage.remove();
@@ -3479,7 +3661,7 @@
     if (!root.classList.contains("ytpod-cw-ready")) {
       cw.holdSince ||= Date.now();
       const drawn = [...cw.grid.children].every(cwTileDrawn);
-      const late = Date.now() - cw.holdSince > cwHoldMs;
+      const late = Date.now() - cw.holdSince > cwHoldMs && !document.hidden;
       if (late && cw.known && !drawn) {
         // YouTube's tiles are still blank: switch to ours now rather than show an empty row.
         console.warn("[YT Tweaks] Continue watching: YouTube's tiles were slow, using simple tiles");
@@ -3487,8 +3669,19 @@
         cw.sig = "s:" + cw.items.map((v) => v.id + ":" + Math.round(v.progress)).join(",");
         cw.grid.replaceChildren(...cw.items.map(cwTile));
       }
-      if ((cw.known && drawn) || late) root.classList.add("ytpod-cw-ready");
+      if ((cw.known && drawn) || late) showHome();
       else setTimeout(scheduleTick, late ? 100 : cwHoldMs + 100);
+    }
+  }
+
+  /** The tab came to the front: YouTube starts drawing only now, so give its tiles their time from here. */
+  function cwTabShown() {
+    const now = Date.now();
+    if (cw.holdSince) cw.holdSince = now;
+    if (cw.stage) cw.stageAt = now;
+    if (cw.native && cw.drawnAt) {
+      cw.drawnAt = now;
+      setTimeout(scheduleTick, 3100);
     }
   }
 
@@ -3505,6 +3698,15 @@
       #ytpod-cw .ytpod-grid { grid-template-columns: repeat(${CONFIG.tilesPerRow}, minmax(0, 1fr)); }
       /* YouTube's own tiles sit in our grid, not theirs: let the grid size them. */
       #ytpod-cw ytd-rich-item-renderer { width: auto !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; }
+      #ytpod-cw .ytpod-cw-cell { position: relative; align-self: start; min-width: 0; }
+      /* Bottom right, below the three dots: over the thumbnail YouTube's hover preview would cover it. */
+      #ytpod-cw .ytpod-cw-x {
+        position: absolute; right: -4px; bottom: 0; z-index: 1; width: 30px; height: 30px; padding: 0;
+        border: none; border-radius: 50%; background: none; color: var(--ytpod-text2); cursor: pointer;
+        font: 400 14px/30px Roboto, Arial, sans-serif; opacity: 0; transition: opacity .15s;
+      }
+      #ytpod-cw .ytpod-cw-cell:hover .ytpod-cw-x, #ytpod-cw .ytpod-cw-x:focus-visible { opacity: 1; }
+      #ytpod-cw .ytpod-cw-x:hover { background: var(--ytpod-hover); color: var(--ytpod-text); }
       /* Our fallback tiles, made to look like YouTube's: thumbnail lifts and zooms a touch on hover, the preview fades in over it. */
       #ytpod-cw .ytpod-cw-tile { position: relative; isolation: isolate; }
       #ytpod-cw .ytpod-cw-tile::before {
@@ -3583,10 +3785,23 @@
     }, 500);
   }
 
+  /** You switched to this tab. */
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    cwTabShown();
+    if (CONFIG.watchLaterButton && wl.loadedAt && wlAge() > wlBackMs) wlLoad(true);
+    scheduleTick();
+  });
+
   function boot() {
-    injectStyles();
-    storeQualityPreference();
-    syncSideWheel();
+    // Whatever else breaks: never keep the sidebar or Home hidden for good.
+    setTimeout(() => document.documentElement.classList.add("ytpod-guide-ready"), 3000);
+    setTimeout(() => {
+      if (!cw.el && !document.hidden && document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents')) showHome();
+    }, 6000);
+    runStep(injectStyles);
+    runStep(storeQualityPreference);
+    runStep(syncSideWheel);
     runStep(applyHighestQuality); // a video may already be playing
     runStep(ensureGuideEntries);
     // Skip changes inside a player (its clock ticks every second while playing);
@@ -3606,14 +3821,13 @@
         if (!guide && el?.closest("ytd-guide-renderer, ytd-mini-guide-renderer")) guide = true;
       }
       if (tick) scheduleTick();
-      if (tick && guide && !guideRaf) guideRaf = requestAnimationFrame(() => { guideRaf = 0; ensureGuideEntries(); });
+      if (tick && guide && !guideRaf) guideRaf = requestAnimationFrame(() => { guideRaf = 0; runStep(ensureGuideEntries); });
       if (tick && !wlRaf) wlRaf = requestAnimationFrame(() => {
         wlRaf = 0;
-        ensureWlButtons(false);
-        if (!cw.el?.isConnected) ensureContinueWatching(); // the row arrives with Home's grid, not 500 ms later
+        runStep(addWlButtons);
+        if (!cw.el?.isConnected) runStep(ensureContinueWatching); // the row arrives with Home's grid, not 500 ms later
       });
     }).observe(document.documentElement, { childList: true, subtree: true });
-    setTimeout(() => document.documentElement.classList.add("ytpod-guide-ready"), 3000); // never keep the guide hidden for good
     scheduleTick(); // first pass right away, not only after the next DOM change
     if (location.pathname === "/") loadContinueWatching(); // start fetching before Home's grid is there
     if (location.hash === HASH) {

@@ -11,6 +11,8 @@ const RULES = {
   CW11: "Junk tiles from a damaged saved list",
   CW12: "Removed video stays on screen for a moment",
   W1: "Watch later button belongs to another video", W2: "Clicking Watch later saved or removed the wrong video", W3: "Tile has no Watch later button, or two", W4: "Watch later button shows the wrong state", W5: "Watch later button stuck as busy", W6: "\"Save to Watch later\" removed the video",
+  N6: "Cmd-click closed the Podcasts page", P8: "Going Back to Podcasts lost your place", P9: "Refresh skipped a tab", W7: "Watch later list fetched too often, or not when it should be",
+  CW13: "Can't remove a video from the row", CW14: "Simple tiles used just because the tab was in the background",
   Q1: "Video quality not set to the CONFIG maximum",
 };
 
@@ -37,9 +39,9 @@ function sample(W) {
   if (pe && isOpen(p)) for (const g of pe.querySelectorAll(".ytpod-grid")) { const ids = [...g.children].map(idIn).filter(Boolean); if (new Set(ids).size !== ids.length) W.fail("P1", ids.join(",")); }
   lasting(p, "menu", !!d.getElementById("ytpod-cw-menu") && (p.shown !== "/" || isOpen(p)), 300, "N4", "three-dots menu still open on " + p.url);
   lasting(p, "agree", !p.pending && !p.hard && isOpen(p) !== (p.hash === "#podcasts"), 3000, "N1", () => `open ${isOpen(p)}, address ${p.url}`);
-  const home = !p.pending && p.shown === "/" && p.views?.home && !p.views.home.hidden && !isOpen(p) && p.grid("home");
+  const home = !p.background && !p.pending && p.shown === "/" && p.views?.home && !p.views.home.hidden && !isOpen(p) && p.grid("home");
   lasting(p, "hidden", !!home && home.children.length > 0 && !p.visible(home), 4500, "CW8", () => `for ${W.now - p.since.hidden} ms; History ${p.exp.cw ? "arrived" : "never arrived"}; storage ${W.damage || W.env.storage}`);
-  const onHome = homeOnScreen(p) && !isOpen(p), c = onHome && p.grid("home");
+  const onHome = homeOnScreen(p) && !isOpen(p) && !p.background, c = onHome && p.grid("home");
   if (onHome) { checkRow(W, p); checkTiles(W, p, c, 1600); }
   else for (const k of Object.keys(p.since || {})) if (/^(blank|empty|old|norm)/.test(k)) delete p.since[k];
   if ((W.sampleNo = (W.sampleNo || 0) + 1) % 2 === 0) checkButtons(W, p, 1600);
@@ -54,7 +56,8 @@ function checkRow(W, p) {
   if (tiles.length > 5) W.fail("CW4", `${tiles.length} videos ${p.exp.cw ? "" : "(from the saved list)"}`);
   const back = drawn.find((id) => W.removed.has(id));
   lasting(p, "lingers", !!back, 300, "CW12", back); lasting(p, "removed", !!back, 4500, "CW6", () => back + (W.everFull ? " (storage full)" : ""));
-  for (const t of tiles) if (t.dataset.ytpodAge || t.classList.contains("ytpod-hide")) W.fail("H4", idIn(t));
+  for (const t of tiles) if (t.dataset.ytpodAge || t.classList.contains("ytpod-hide") || t.querySelector("[data-ytpod-age], .ytpod-hide")) W.fail("H4", idIn(t));
+  if (tiles.some((t) => t.querySelectorAll(".ytpod-cw-x, .ytpod-cw-dots").length !== 1)) W.fail("CW13", "a tile has no ✕ or menu, or two");
   lasting(p, "blank", tiles.some((t, i) => !ids[i]), 4300, "CW9", () => `${ids.filter((x) => !x).length} of ${tiles.length} tiles blank; tiles ${W.env.native}`);
   lasting(p, "empty", !tiles.length, 600, "CW9", "heading with no tiles");
   if (tiles.some((t, i) => !ids[i])) W.tally("rowBlankSample");
@@ -100,7 +103,9 @@ function settled(W) {
   if (open) settledPodcasts(W, p);
   // Watch later
   for (const t of allTiles(p)) {
-    const id = idIn(t), b = t.querySelectorAll(".ytpod-wl"); if (b.length !== 1) { W.fail("W3", `${b.length} buttons on ${t.tagName.toLowerCase()} ${id}`); continue; }
+    const id = idIn(t), b = t.querySelectorAll(".ytpod-wl");
+    if (W.byId.get(id)?.kind === "mix") { if (b.length) W.fail("W3", "a mix has one"); continue; }
+    if (b.length !== 1) { W.fail("W3", `${b.length} buttons on ${t.tagName.toLowerCase()} ${id}`); continue; }
     W.tally("buttonChecked"); if (b[0].dataset.id !== id) W.fail("W1", `button ${b[0].dataset.id}, tile ${id}`);
     if (b[0].classList.contains("ytpod-wl-busy")) W.fail("W5", id);
     const on = b[0].classList.contains("ytpod-wl-on");
@@ -128,9 +133,14 @@ function settledPodcasts(W, p) {
     const st = p.exp.feeds[kind], got = [...s.querySelector(".ytpod-grid").children].map(idIn).filter(Boolean), status = s.querySelector(".ytpod-status").textContent;
     if (/^Loading/.test(status) && !p.feedBusy && W.now - (p.feedAt || 0) > 1500) W.fail("P6", kind + ": " + status);
     if (!st) return;
-    let vids = st.ids.map((id) => W.byId.get(id)); if (kind === "subs") vids = vids.map((v, i) => [v, i]).sort((a, b) => (a[0].ageSec ?? 1e15) - (b[0].ageSec ?? 1e15) || a[1] - b[1]).map((x) => x[0]);
-    const want = vids.filter((v) => W.isPodcast(v, marks)).map((v) => v.id); W.tally("tabChecked");
-    if (got.join() === want.join() || (p.marksAlt && got.join() === vids.filter((v) => W.isPodcast(v, p.marksAlt)).map((v) => v.id).join())) return;
+    // The newest list alone, or on top of the older ones. Subscriptions: newest first; no upload time: last.
+    const wants = (n, m) => {
+      const seen = new Set(), l = []; for (const c of st.chains.slice(0, n)) for (const id of c.ids) if (!seen.has(id)) { seen.add(id); const v = W.byId.get(id); l.push({ v, i: l.length, t: v.ageSec == null ? -1 : c.at - v.ageSec * 1000 }); }
+      if (kind === "subs") l.sort((a, b) => b.t - a.t || a.i - b.i); return l.filter((x) => W.isPodcast(x.v, m)).map((x) => x.v.id);
+    };
+    W.tally("tabChecked"); if (st.chains.length > 1) W.tally("tabCheckedAfterBack"); const lists = st.chains.map((_, i) => wants(i + 1, marks));
+    if (lists.some((l) => l.join() === got.join()) || (p.marksAlt && st.chains.some((_, i) => wants(i + 1, p.marksAlt).join() === got.join()))) return;
+    const off = (l) => l.filter((x) => !got.includes(x)).length + got.filter((x) => !l.includes(x)).length, want = lists.sort((a, b) => off(a) - off(b))[0];
     const gs = new Set(got), ws = new Set(want), miss = want.filter((x) => !gs.has(x)), extra = got.filter((x) => !ws.has(x));
     if (!miss.length && !extra.length) return W.fail("P7", `${kind}: ${got} / ${want}`);
     const why = [...miss, ...extra].slice(0, 4).map((id) => { const v = W.byId.get(id); return `${miss.includes(id) ? "missing" : "shouldn't be there"}: ${id} (${v.ch.name}, marked ${marks.videos[id] || marks.channels[v.ch.i] || "-"})`; }).join("; ");

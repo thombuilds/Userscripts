@@ -12,7 +12,7 @@ const label = (v) => `${v.id} (${v.ch.name})`;
 const ACTIONS = {
   logo: (W, p) => { W.log("YOU click the logo"); W.intent = { url: "/" }; press(p, p.$("a#logo")); },
   guideHome: (W, p) => { const a = p.$('ytd-guide-entry-renderer a[href="/"]'); if (!a) return false; W.log("YOU click Home"); W.intent = { url: "/" }; press(p, a); },
-  podcasts: (W, p, r) => { const a = r.pick(p.$$(".ytpod-guide-entry:not(.ytpod-link-entry), .ytpod-mini-entry")); if (!a) return false; W.log("YOU click Podcasts", p.pending ? "(while YouTube is still loading a page)" : ""); W.tally(p.pending ? "podcastsWhileLoading" : "podcastsOpened"); W.intent = { pod: true, why: p.pending ? " (clicked while another page was loading)" : "" }; press(p, a); },
+  podcasts: (W, p, r) => { const a = r.pick(p.$$(".ytpod-guide-entry:not(.ytpod-link-entry), .ytpod-mini-entry")); if (!a) return false; W.log("YOU click Podcasts", p.pending ? "(while YouTube is still loading a page)" : ""); W.tally(p.pending ? "podcastsWhileLoading" : "podcastsOpened"); W.intent = { pod: true, why: p.pending ? " (clicked while another page was loading)" : "" }; p.wantFull = true; press(p, a); },
   link: (W, p, r) => { const a = r.pick(p.$$(".ytpod-link-entry")); if (!a) return false; W.log("YOU click", a.title); W.intent = { url: a.getAttribute("href") }; press(p, a); },
   search: (W, p, r) => { if (!p.app) return false; const u = "/results?search_query=x" + r.int(1, 99), recent = W.now - (W.podBack || -1e9) < 4500; W.log("YOU search"); key(p, "Enter"); W.intent = { url: u, why: recent && isOpen(p) ? " (within 4 s of going Back to Podcasts)" : "" }; p.navigate(u, { push: true }); },
   video: (W, p, r) => {
@@ -22,7 +22,7 @@ const ACTIONS = {
     if (r.chance(0.2) && !isOpen(p)) W.hurry = true; // often you change your mind within seconds
   },
   back: (W, p) => ACTIONS._go(W, p, -1), forward: (W, p) => ACTIONS._go(W, p, 1),
-  _go: async (W, p, n) => { const i = W.tab.ptr + n, e = W.tab.stack[i]; if (!e || p.going) return false; const pod = e.url.endsWith("#podcasts"); W.log("YOU go", n < 0 ? "back" : "forward"); W.intent = pod ? { pod: true, why: ` (by going ${n < 0 ? "Back" : "Forward"})` } : { url: e.url }; if (pod) W.podBack = W.now; p.traverse(n); await W.advance(26); }, // the browser needs a moment before the next click
+  _go: async (W, p, n) => { const i = W.tab.ptr + n, e = W.tab.stack[i]; if (!e || p.going) return false; const pod = e.url.endsWith("#podcasts"); W.log("YOU go", n < 0 ? "back" : "forward"); W.intent = pod ? { pod: true, why: ` (by going ${n < 0 ? "Back" : "Forward"})` } : { url: e.url }; if (pod) { W.podBack = W.now; p.wantFull = false; } p.traverse(n); await W.advance(26); }, // the browser needs a moment before the next click
   reload: (W, p) => { W.log("YOU reload"); W.intent = p.pending ? null : p.hash === "#podcasts" ? { pod: true, why: " (after a reload)" } : { url: p.url }; p.location.reload(); },
   scrollHome: (W, p) => { if (isOpen(p) || p.pending) return false; const k = p.shown === "/" ? "home" : p.shown === "/feed/subscriptions" ? "subs" : null; if (!k || !p.grid(k)) return false; W.log("YOU scroll down"); p.scrollY += 2000; p.w.dispatchEvent(new p.w.Event("scroll")); return p.moreGrid(k); },
   chip: (W, p) => { if (!homeOnScreen(p) || isOpen(p)) return false; W.log("YOU pick a topic on Home"); p.loadGrid("home", true); p.churn(); },
@@ -33,7 +33,7 @@ const ACTIONS = {
   tab: (W, p, r) => { if (!isOpen(p)) return false; const b = r.pick(p.$$(".ytpod-tab")); W.log("YOU switch to", b.textContent); p.touched(); press(p, b); },
   more: (W, p) => { if (!isOpen(p)) return false; const b = onScreen(p, ".ytpod-more")[0]; if (!b || b.disabled) return false; W.log("YOU click Load more"); p.touched(); press(p, b); },
   scrollPod: (W, p) => { if (!isOpen(p)) return false; const e = p.$("#ytpod-page"); W.log("YOU scroll Podcasts to the bottom"); p.touched(); e.scrollTop = e.scrollHeight; e.dispatchEvent(new p.w.Event("scroll")); },
-  refresh: (W, p) => { if (!isOpen(p)) return false; W.log("YOU click Refresh"); p.touched(); press(p, p.$$(".ytpod-head-actions button")[1]); },
+  refresh: (W, p) => { if (!isOpen(p)) return false; W.log("YOU click Refresh"); p.wantFull = true; p.touched(); press(p, p.$$(".ytpod-head-actions button")[1]); },
   mark: (W, p, r) => {
     if (!isOpen(p)) return false; const t = r.pick(onScreen(p, "#ytpod-page .ytpod-tile").slice(0, 20)); if (!t) return false;
     const v = W.byId.get(idIn(t)), not = r.chance(0.65), b = t.querySelectorAll(".ytpod-btn")[not ? 1 : 0], lit = b.classList.contains("ytpod-on"), alt = r.chance(0.25), val = not ? "not" : "pod", ops = [];
@@ -73,6 +73,11 @@ const ACTIONS = {
     if (what === "remove") { W.log("YOU remove", id, "from Continue watching", [...W.timers].some((x) => x.kind === "net" && x.owner === p) ? "(a request is running)" : ""); W.removed.add(id); p.lastCw = id; if (p.undoCw?.id === id) p.undoCw = null; W.tally("cwRemoved"); press(p, items.find((b) => /^Remove/.test(b.textContent))); if (r.chance(0.4)) { await W.advance(r.int(200, 4500)); if (p.alive && !p.pending) ACTIONS.undo(W, p); } }
     else { const had = W.wl.has(id); W.log("YOU choose Save to Watch later for", id, had ? "(already saved)" : ""); const no = W.reqNo; press(p, items[0]); await drain(); if (W.reqNo > no && p.lastEdit?.id === id && !p.lastEdit.add) W.fail("W6", id); }
   },
+  cwX: async (W, p, r) => { // the ✕ on YouTube's own tiles
+    if (!homeOnScreen(p) || isOpen(p)) return false; const x = r.pick(onScreen(p, "#ytpod-cw .ytpod-cw-x")), id = x && idIn(x.parentElement); if (!id) return false;
+    W.log("YOU remove", id, "with its ✕"); W.removed.add(id); p.lastCw = id; if (p.undoCw?.id === id) p.undoCw = null; W.tally("cwRemoved"); press(p, x);
+  },
+  tabAway: async (W, p, r) => { p.toBackground(true); await wait(W, r.pick([2000, 20000, 200000])); if (W.page === p && p.alive) p.toBackground(false); },
   // Player
   playPause: (W, p) => { if (!ACTIONS._watching(p)) return false; const P = p.player; W.log("YOU", P.playing ? "pause" : "play"); P.playing ? P.pause() : P.play(); },
   _watching: (p) => p.shown.startsWith("/watch") && p.path === p.shown && !p.pending && p.player?.media && !p.player.ad && !p.player.dying && !isOpen(p),
@@ -100,13 +105,13 @@ const ACTIONS = {
   full: (W, p, r) => { if (W.env.storage !== "full") return false; W.storageFull = !W.storageFull; W.log("storage full:", W.storageFull); },
 };
 const WEIGHTS = {
-  mixed: { logo: 5, guideHome: 3, podcasts: 9, link: 4, search: 3, video: 8, back: 8, forward: 4, reload: 2, scrollHome: 6, chip: 3, rebuild: 1, sidebar: 2, resize: 1, tab: 4, more: 3, scrollPod: 4, refresh: 1, mark: 4, dialog: 1, otherTab: 0.5, undo: 5, wl: 5, cwMenu: 5, playPause: 1, seek: 5, undoSkip: 8, speed: 1, ad: 1, column: 4, net: 2, full: 1 },
-  cw: { logo: 8, guideHome: 3, podcasts: 2, video: 5, back: 7, forward: 2, reload: 4, scrollHome: 3, chip: 3, rebuild: 4, undo: 14, wl: 3, cwMenu: 26, net: 5, full: 3, search: 2 },
-  podcasts: { podcasts: 10, logo: 2, back: 4, forward: 3, video: 4, reload: 4, tab: 9, more: 9, scrollPod: 9, refresh: 4, mark: 14, dialog: 4, otherTab: 1.5, undo: 7, wl: 3, net: 4, search: 1 },
+  mixed: { logo: 5, guideHome: 3, podcasts: 9, link: 4, search: 3, video: 8, back: 8, forward: 4, reload: 2, scrollHome: 6, chip: 3, rebuild: 1, sidebar: 2, resize: 1, tab: 4, more: 3, scrollPod: 4, refresh: 1, mark: 4, dialog: 1, otherTab: 0.5, undo: 5, wl: 5, cwMenu: 5, cwX: 3, tabAway: 1, playPause: 1, seek: 5, undoSkip: 8, speed: 1, ad: 1, column: 4, net: 2, full: 1 },
+  cw: { cwX: 12, tabAway: 3, logo: 8, guideHome: 3, podcasts: 2, video: 5, back: 7, forward: 2, reload: 4, scrollHome: 3, chip: 3, rebuild: 4, undo: 14, wl: 3, cwMenu: 26, net: 5, full: 3, search: 2 },
+  podcasts: { tabAway: 1, podcasts: 10, logo: 2, back: 4, forward: 3, video: 4, reload: 4, tab: 9, more: 9, scrollPod: 9, refresh: 4, mark: 14, dialog: 4, otherTab: 1.5, undo: 7, wl: 3, net: 4, search: 1 },
   home: { logo: 6, scrollHome: 18, chip: 14, rebuild: 4, video: 4, back: 6, forward: 2, podcasts: 4, link: 5, wl: 5, reload: 1, resize: 3, net: 1, sidebar: 2 },
   player: { video: 12, seek: 26, undoSkip: 34, playPause: 5, speed: 4, ad: 9, column: 12, back: 4, forward: 2, podcasts: 2, net: 2, wl: 2 },
   nav: { logo: 10, guideHome: 8, podcasts: 20, link: 10, search: 8, video: 12, back: 22, forward: 10, reload: 1, net: 2, tab: 1, cwMenu: 2 },
-  wl: { wl: 30, chip: 14, scrollHome: 6, video: 8, back: 5, logo: 5, podcasts: 5, link: 4, undo: 7, net: 4, column: 5, search: 4, cwMenu: 4 },
+  wl: { tabAway: 2, wl: 30, chip: 14, scrollHome: 6, video: 8, back: 5, logo: 5, podcasts: 5, link: 4, undo: 7, net: 4, column: 5, search: 4, cwMenu: 4 },
 };
 
 Page.prototype.touched = function () { for (const k of ["home", "subs"]) if (this.exp.feeds[k]) this.exp.feeds[k].sinceUser = 0; };

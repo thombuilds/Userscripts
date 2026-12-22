@@ -29,7 +29,55 @@ async function openWith(W, segs) {
   throw new Error("video never started");
 }
 
+const subsTiles = (p) => p.$$("#ytpod-page .ytpod-section:not([hidden]) .ytpod-tile");
+const setOverrides = async (W, x) => { W.ls.set("ytpod:overrides", JSON.stringify(x)); await does(W, "reload"); await wait(W, 9000); };
+
 const CASES = [
+  { name: "Back to Podcasts after a long video", url: "/#podcasts", run: async (W) => {
+    const p = W.page, lex = W.channels[4]; await wait(W, 8000); for (let i = 0; i < 6; i++) { await does(W, "scrollPod"); await wait(W, 3000); }
+    p.$("#ytpod-page").scrollTop -= 300; const pe = p.$("#ytpod-page"), n = subsTiles(p).length, at = pe.scrollTop, first = subsTiles(p).find((t) => t.getBoundingClientRect().bottom > 56), id = idIn(first), y = first.getBoundingClientRect().top; if (at < 300) throw new Error("page too short");
+    await does(W, "video"); await wait(W, 3000); if (W.page.player.media) W.page.player.media.dur = 1e5; await wait(W, 660000);
+    for (let i = 1; i < 8; i++) { const v = { ...W.playable[0], id: "newupload0" + i, title: "podcast", dur: 5000, ageText: `${i} minutes ago`, ageSec: i * 60, years: 0, ch: lex, badge: false }; W.videos.push(v); W.byId.set(v.id, v); }
+    await does(W, "back"); await wait(W, 15000); const now = subsTiles(p), t = now.find((x) => idIn(x) === id);
+    if (!t || Math.abs(t.getBoundingClientRect().top - y) > 2) W.fail("P8", `was at ${at}, now ${pe.scrollTop}; the tile you were at moved ${t ? t.getBoundingClientRect().top - y : "away"}`);
+    if (now.length !== n + 7 || idIn(now[0]) !== "newupload01") W.fail("P8", `${n} videos, then ${now.length} (7 new)`); await settle(W); } },
+  { name: "Cmd-click in the sidebar with Podcasts open", url: "/#podcasts", run: async (W) => {
+    const p = W.page; await wait(W, 6000); press(p, p.$('ytd-guide-entry-renderer a[href="/"]'), { metaKey: true }); await wait(W, 1000); if (!isOpen(p) || p.hash !== "#podcasts") W.fail("N6", p.url); } },
+  { name: "Refresh while more is loading", url: "/#podcasts", run: async (W) => {
+    const p = W.page; await wait(W, 9000); W.latency = () => 3000; const b = p.$$(".ytpod-more").find((x) => !x.hidden && !x.disabled); if (!b) throw new Error("nothing more to load"); b.click(); await wait(W, 500);
+    const n = () => (W.count["req:home"] || 0) + (W.count["req:subs"] || 0), had = n(); await does(W, "refresh"); await wait(W, 30000); if (n() - had !== 2) W.fail("P9", `${n() - had} of 2 tabs fetched again`); delete W.latency; await settle(W); } },
+  { name: "marking one of two channels with the same name", url: "/#podcasts", run: async (W) => {
+    const [a, b] = [W.channels[5], W.channels[7]]; b.name = a.name; await setOverrides(W, {}); let p = W.page; const of = (ch) => subsTiles(p).filter((x) => W.byId.get(idIn(x)).ch === ch), n = of(b).length;
+    if (!n || !of(a).length) return; press(p, of(a)[0].querySelectorAll(".ytpod-btn")[1]); await wait(W, 500); p.applyMarks([["channels", a.i, "not"]]);
+    if (of(a).length || of(b).length !== n) W.fail("P3", `${of(a).length} left of the marked channel, ${of(b).length} of ${n} of the other`);
+    // The same, as saved by 1.18.3: under the handle and the name.
+    await setOverrides(W, { videos: {}, channels: { "@hubermanlab": "not", "huberman lab": "not" }, info: { "@hubermanlab": { name: "Huberman Lab", handle: "@hubermanlab" } } }); p = W.page; if (of(a).length || !of(b).length) W.fail("P3", "marks saved by an older version"); } },
+  { name: "a script channel listed by name, then marked and cleared", url: "/#podcasts", run: async (W) => {
+    const j = W.channels[2], v = W.playable.find((x) => x.dur >= 2400 && x.ch !== j); v.ch = j; for (const x of W.playable) if (x.ch === j && x !== v) x.ch = W.channels[6]; v.ageSec = 60; v.ageText = "1 minute ago"; v.years = 0;
+    await setOverrides(W, { videos: {}, channels: { jesse: "pod" }, info: {} }); const p = W.page, tile = () => subsTiles(p).find((x) => idIn(x) === v.id), saved = () => JSON.parse(W.ls.get("ytpod:overrides")).channels;
+    if (!tile() || saved()["@jesseirl"] !== "pod" || saved().jesse) return W.fail("P3", "old mark by name: " + JSON.stringify(saved()));
+    press(p, tile().querySelectorAll(".ytpod-btn")[0]); await wait(W, 300); if (!tile() || saved()["@jesseirl"] !== "none") W.fail("P3", "cleared: " + JSON.stringify(saved()));
+    press(p, p.$$(".ytpod-head-actions button")[0]); if (p.$$(".ytpod-dialog li").some((x) => /jesse/i.test(x.textContent))) W.fail("P3", "still in the list"); key(p, "Escape");
+    press(p, tile().querySelectorAll(".ytpod-btn")[1]); await wait(W, 300); if (tile() || saved()["@jesseirl"] !== "not") W.fail("P3", "marked: " + JSON.stringify(saved())); } },
+  { name: "Watch later list while watching for half an hour", run: async (W) => {
+    await wait(W, 4000); await openWith(W, []); const p = W.page, n = () => W.count["req:wl"] || 0, had = n(); p.player.media.dur = 1e5; await wait(W, 1800000); if (n() - had > 2) W.fail("W7", `${n() - had} times in 30 min`);
+    p.toBackground(true); await wait(W, 1200000); const away = n(); p.toBackground(false); await wait(W, 3000); if (n() - away !== 1) W.fail("W7", `${n() - away} times on coming back to the tab`); if (away - n() > 1) W.fail("W7", "in a background tab"); } },
+  { name: "Watch later button on a mix", run: async (W) => {
+    await wait(W, 6000); const p = W.page, mix = W.videos.find((v) => v.kind === "mix"), t = p.$$("ytd-rich-item-renderer").find((x) => W.byId.get(idIn(x))?.kind === "video" && p.visible(x) && !x.closest("#ytpod-cw")); p.fillItem(t, mix, "lockup"); await settle(W);
+    if (idIn(t) !== mix.id) throw new Error("tile changed"); if (t.querySelector(".ytpod-wl")) W.fail("W3", "a mix has one"); } },
+  { name: "removing a video with the ✕ on YouTube's own tile", run: async (W) => {
+    await wait(W, 9000); const p = W.page, id = idIn(rowTiles(p)[1]); W.removed.add(id); p.lastCw = id; press(p, rowTiles(p)[1].querySelector(".ytpod-cw-x")); await wait(W, 3000); if (rowTiles(p).some((t) => idIn(t) === id)) W.fail("CW13", id);
+    if (!rowTiles(p)[0].querySelector("ytd-rich-item-renderer")) W.fail("CW14", "after removing"); await does(W, "undo"); await settle(W); if (!rowTiles(p).some((t) => idIn(t) === id)) W.fail("CW7", id); } },
+  { name: "quality after an ad before the video", run: async (W) => { await wait(W, 4000); W.forceAd = true; await openWith(W, []); W.forceAd = false; await wait(W, 3000); if (W.page.player.quality !== "hd1440") W.fail("Q1", W.page.player.quality); } },
+  { name: "sponsor straight after an ad", env: { quiet: true, churn: false }, expects: ["W1"], run: async (W) => {
+    await wait(W, 4000); await openWith(W, []); await wait(W, 9000); const v = W.playable[6]; v.dur = 600; v.segs = [{ start: 3, end: 60, cat: "sponsor", type: "skip", uuid: "ad" }]; W.watched(v.id, 0); W.forceAd = W.lateAdEnd = true;
+    W.intent = { url: "/watch?v=" + v.id }; W.page.navigate("/watch?v=" + v.id, { push: true }); await wait(W, 40000); if (!W.count.sponsorSkip) W.fail("S3", "not skipped"); } },
+  { name: "Home opened in a background tab", run: async (W) => {
+    W.openInBackground = true; await does(W, "reload"); await wait(W, 30000); W.openInBackground = false; const p = W.page; p.toBackground(false); await wait(W, 5000);
+    if (!rowTiles(p).length || rowTiles(p).some((t) => !t.querySelector("ytd-rich-item-renderer"))) W.fail("CW14", rowTiles(p).length + " tiles"); await settle(W); } },
+  { name: "Home when the Continue watching code breaks", patch: ["function drawContinueWatching() {", "function drawContinueWatching() { null.x;"], expects: ["X2", "CW5"], run: async (W) => { await wait(W, 12000); } },
+  { name: "Back to Podcasts when the sidebar code breaks", env: { hashMode: "drop" }, patch: ["function ensureGuideEntries() {", "function ensureGuideEntries() { if (document.documentElement.dataset.broken) null.x;"], expects: ["X2"], run: async (W) => {
+    await wait(W, 4000); await does(W, "podcasts"); await wait(W, 3000); await does(W, "search"); await wait(W, 6000); W.page.d.documentElement.dataset.broken = "1"; await does(W, "back"); await settle(W); } },
   { name: "Podcasts clicked while another page is still loading", run: async (W) => {
     await wait(W, 6000); W.navMs = 1500; await does(W, "video"); await wait(W, 200); await does(W, "podcasts"); await settle(W); } },
   { name: "channels marked in two browser tabs", url: "/#podcasts", run: async (W) => {

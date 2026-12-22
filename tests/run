@@ -5,7 +5,7 @@
   tests/run full             planted bugs + known cases + 3,000 random runs (about 8 minutes)
   tests/run one 1234         replay run 1234 and print everything that happened
   tests/run shrink 1234 W1   replay run 1234 with steps left out, to find the shortest way to cause W1
-  tests/run planted          only: can the checks catch bugs planted on purpose?
+  tests/run planted [word]   only: can the checks catch bugs planted on purpose? (word: just those with it in the name)
   tests/run cases            only: the known cases (one short script per bug)
   tests/run random 500 [from]  only: random runs
 
@@ -27,15 +27,15 @@ def runner():
 
 def run(jobs, quiet=False):
     out = []; t = time.time() # macOS slows hidden pages down after a while, so start afresh now and then (runner.swift does so too)
-    for k in range(0, len(jobs), 1000):
-        part = jobs[k:k + 1000]; before = len(out)
+    for k in range(0, len(jobs), 400):
+        part = jobs[k:k + 400]; before = len(out)
         with tempfile.NamedTemporaryFile("w", suffix=".jobs", delete=False) as f: f.write("\n".join(json.dumps(j) for j in part))
         p = subprocess.Popen([runner(), H, SCRIPT, f.name, str(min(WORKERS, len(part)))], stdout=subprocess.PIPE, text=True)
         for line in p.stdout:
             r = json.loads(line)
             if "broke" in r: j = json.loads(r["job"]); r = {"seed": j["seed"], "job": j, "fails": [{"code": "HX", "detail": r["broke"], "t": 0, "step": None}], "count": {}, "notes": {}, "env": {}, "ordinary": False, "hash": 0, "trace": [], "pretendSec": 0, "events": 0}
             out.append(r)
-            if not quiet and len(out) % 1000 == 0: print(f"  {len(out)}/{len(jobs)} runs, {time.time() - t:.0f} s", flush=True)
+            if not quiet and len(out) % 400 == 0: print(f"  {len(out)}/{len(jobs)} runs, {time.time() - t:.0f} s", flush=True)
         p.wait(); os.unlink(f.name)
         if p.returncode or len(out) - before != len(part): sys.exit(f"The test runner stopped early ({len(out)} of {len(jobs)} runs, exit {p.returncode}).")
     return sorted(out, key=lambda r: (r["seed"], json.dumps(r["job"], sort_keys=True)))
@@ -94,6 +94,7 @@ def shrink(seed, code):
 def planted(n):
     import re
     names = re.findall(r'name: "([^"]+)"', open(os.path.join(H, "mutants.js")).read().split("/** Started")[0]); 
+    if len(args) > 1 and args[0] == "planted": names = [m for m in names if args[1] in m]
     if not names: return 0
     text = open(os.path.join(H, "mutants.js")).read(); exp = {m: re.search(r'name: "' + re.escape(m) + r'".*?expect: \[([^\]]*)\]', text, re.S).group(1).replace('"', "").replace(" ", "").split(",") for m in names}
     count = {m: int((re.search(r'name: "' + re.escape(m) + r'"[^\n]*? runs: (\d+)', text) or [0, n])[1]) for m in names}
@@ -108,7 +109,7 @@ def planted(n):
 
 def cases():
     import re
-    names = re.findall(r'name: "([^"]+)"', open(os.path.join(H, "cases.js")).read())
+    names = re.findall(r'^  \{ name: "([^"]+)"', open(os.path.join(H, "cases.js")).read(), re.M)
     if not names: return 0
     res = run([{"seed": s, "case": c} for c in names for s in range(1, 6)], True); print("Known cases (one short script per bug, 5 variations each):"); R = rules(); bad = 0
     for c in names:

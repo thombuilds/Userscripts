@@ -32,6 +32,7 @@ class Page {
     this.frame = document.createElement("iframe"); this.frame.style.cssText = "width:1500px;height:900px;border:0;position:absolute;left:0;top:0";
     document.body.append(this.frame);
     const w = this.w = this.frame.contentWindow, d = this.d = w.document;
+    this.background = !!world.openInBackground; this.whenShown = []; // a tab you haven't switched to yet
     this.saveFailed = new Set(); this.scrollY = 0; this.shown = ""; this.navSeq = 0; this.truth = new WeakMap(); this.alive = true;
     // What the script has been given, for working out what it should show.
     this.exp = { feeds: { home: null, subs: null }, cw: null, cwAt: 0, sb: new Map(), wlOk: false, wlTouched: new Set() };
@@ -55,6 +56,8 @@ class Page {
   later(ms, fn) { return this.world.addTimer(this, ms, fn, "yt"); }
   mk(tag, attrs = {}, ...kids) { const el = this.d.createElement(tag); for (const k in attrs) if (attrs[k] != null) el.setAttribute(k, attrs[k]); el.append(...kids.filter((x) => x != null)); return el; }
   destroy() { this.alive = false; this.world.pages.delete(this); this.world.timers = this.world.timers.filter((t) => t.owner !== this); this.frame.remove(); }
+  /** You switch to another browser tab (true) or back to this one (false). */
+  toBackground(on) { this.world.log(on ? "YOU switch to another tab" : "YOU switch to this tab"); this.background = on; if (!on) for (const f of this.whenShown.splice(0)) f(); this.d.dispatchEvent(new this.w.Event("visibilitychange")); }
   $(sel) { return this.d.querySelector(sel); }
   $$(sel) { return [...this.d.querySelectorAll(sel)]; }
   visible(el) { return !!el && el.isConnected && el.checkVisibility({ visibilityProperty: true }); }
@@ -66,6 +69,7 @@ class Page {
     w.addEventListener("unhandledrejection", (e) => { world.fail("X1", "unhandled rejection: " + (e.reason?.message || e.reason) + " @ " + String(e.reason?.stack || "").split("\n").slice(0, 3).join(" < ")); e.preventDefault(); });
     // Real scroll events follow the screen's refresh, not our clock: drop them, send our own.
     for (const t of ["scroll", "resize"]) w.addEventListener(t, (e) => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
+    Object.defineProperty(d, "hidden", { get: () => page.background }); Object.defineProperty(d, "visibilityState", { get: () => page.background ? "hidden" : "visible" });
     const RealDate = w.Date;
     def("Date", class Date extends RealDate { constructor(...a) { if (a.length) super(...a); else super(world.now); } static now() { return world.now; } });
     def("setTimeout", (f, ms, ...a) => world.addTimer(page, ms, () => f(...a), "script"));
@@ -123,7 +127,10 @@ class Page {
       this.reborn();
     }) };
   }
-  reborn() { const { world, tab } = this; this.destroy(); const p = new Page(world, tab, this.opts); if (world.page === this) world.page = p; tab.page = p; }
+  reborn() {
+    const { world, tab } = this; this.destroy();
+    if (this.saveFailed.has("ytpod:cwHidden")) world.removed = new Set(JSON.parse(world.ls.get("ytpod:cwHidden") || "[]")); // storage was full: a removal can't outlive the page
+    const p = new Page(world, tab, this.opts); if (world.page === this) world.page = p; tab.page = p; }
   traverse(n) {
     const to = this.tab.ptr + n; if (to < 0 || to >= this.tab.stack.length) return false;
     this.later(this.r.int(2, 25), () => {
@@ -160,7 +167,8 @@ class Page {
         const ms = mode === "slow" ? page.r.int(1500, 6000) : page.r.int(0, 500); world.tally("nativeTile");
         if (mode === "broken") return;
         const c = x.content, v = world.byId.get(c.lockupViewModel?.contentId || c.videoRenderer?.videoId);
-        page.later(ms, () => { page.fillItem(this, v, c.lockupViewModel ? "lockup" : "classic"); });
+        const fill = () => page.later(ms, () => { page.fillItem(this, v, c.lockupViewModel ? "lockup" : "classic"); });
+        if (page.background) page.whenShown.push(fill); else fill(); // YouTube puts off drawing while the tab is in the background
       }
     });
     if (world.env.churn) { const beat = () => { if (this.d.body && this.app) { const x = this.mk("div"); this.app.append(x); x.remove(); } this.later(this.r.int(400, 4000), beat); }; this.later(1000, beat); }
@@ -341,9 +349,10 @@ class Page {
   onRequest(kind, body, url) {
     const ex = this.exp, W = this.world;
     if (/^(home|subs|more)$/.test(kind)) { this.feedBusy = (this.feedBusy || 0) + 1; this.feedAt = W.now; }
+    if (kind === "subs") this.askedFull = this.wantFull !== false; // going Back to Podcasts only adds what's new
     if (kind === "more") {
       const f = W.feeds.get(Number(body.continuation.split(":")[1])), st = ex.feeds[f.kind];
-      if (!st || st.next !== body.continuation) W.fail("P5", `asked for page ${body.continuation}, but the next page of ${f.kind} is ${st?.next}`);
+      if (!st?.chains.some((c) => c.next === body.continuation)) W.fail("P5", `asked for page ${body.continuation}, but the next page of ${f.kind} is ${st?.chains.map((c) => c.next)}`);
       if (st) { st.sinceUser = (st.sinceUser || 0) + 1; if (st.sinceUser > 40) W.fail("P4", "over 40 pages loaded without you doing anything"); }
     }
     if (kind === "sb") (this.sbAsked ||= new Set()).add(url.slice(42, 46));
@@ -353,8 +362,9 @@ class Page {
   onDelivered(kind, truth, body) {
     const ex = this.exp, W = this.world;
     if (/^(home|subs|more)$/.test(kind)) { this.feedBusy--; this.feedAt = W.now; }
-    if (kind === "home" || kind === "subs") ex.feeds[kind] = { ids: [...new Set(truth.ids)], next: truth.next, sinceUser: 0, at: W.now };
-    if (kind === "more") { const st = ex.feeds[truth.kind]; if (st) { for (const id of truth.ids) if (!st.ids.includes(id)) st.ids.push(id); st.next = truth.next; W.tally("podcastPagesLoaded"); } }
+    // chains: the feed as fetched last, then (after going Back) the lists it may have been put on top of.
+    if (kind === "home" || kind === "subs") { const c = { s: truth.s, at: W.now, ids: [...new Set(truth.ids)], next: truth.next }; ex.feeds[kind] = { chains: [c, ...(kind === "subs" && !this.askedFull ? ex.feeds.subs?.chains || [] : [])], sinceUser: 0 }; }
+    if (kind === "more") { const c = ex.feeds[truth.kind]?.chains.find((x) => x.s === truth.s); if (c) { for (const id of truth.ids) if (!c.ids.includes(id)) c.ids.push(id); c.next = truth.next; W.tally("podcastPagesLoaded"); } }
     if (kind === "history") { ex.cw = W.continueWatching(truth, W.removed); ex.cwSnap = truth; ex.cwAt = W.now; W.tally("historyOk"); }
     if (kind === "sb") ex.sb.set(truth, W.now);
     if (kind === "wl") ex.wlOk = !truth.more; if (kind === "wlMore" && !truth.more) ex.wlOk = true;
@@ -373,7 +383,7 @@ class Player {
     video.pause = () => P.pause(); video.play = () => { P.play(); return w.Promise.resolve(); };
     if (page.world.env.scriptWorld === "page") {
       el.getVideoData = () => ({ video_id: P.dataId, isLive: false, author: page.world.byId.get(P.dataId)?.ch.name });
-      el.getAvailableQualityLevels = () => (P.ready ? ["hd2160", "hd1440", "hd1080", "auto"] : []); el.setPlaybackQualityRange = () => {}; el.setPlaybackQuality = (q) => { P.quality = q; };
+      el.getAvailableQualityLevels = () => (P.ad ? ["hd720", "large", "auto"] : P.ready ? ["hd2160", "hd1440", "hd1080", "auto"] : []); el.setPlaybackQualityRange = () => {}; el.setPlaybackQuality = (q) => { P.quality = q; };
     }
   }
   now() { if (!this.media) return 0; const t = this.base + (this.playing ? ((this.page.world.now - this.baseAt) / 1000) * this.rate : 0); return Math.min(t, this.ad ? 15 : this.media.dur); }
@@ -386,13 +396,13 @@ class Player {
       if (this.seq !== id) return; this.stopClock(); this.ad = false; this.el.classList.remove("ad-showing"); const same = this.media === v; if (!same) this.undone = new Set(); this.media = v; this.undoAt = 0; this.dying = false; this.base = startAt; this.playing = false; this.lastSkip = null; this.heldSince = 0;
       const inside = () => { if (same) return; this.userIn = new Set(W.eligibleSegs(v).filter((s) => this.base > 0 && this.base >= s.start && this.base < s.end).map((s) => s.uuid)); this.userAt = 0; }; // resuming inside a segment: skipping or playing it are both fine
       const content = () => { inside(); if (startAt) this.ev("seeking"); this.ready = true; this.loadedAt = W.now; this.ev("loadeddata"); this.play(); W.tally("videoLoaded"); };
-      if (r.chance(0.2)) this.startAd(content, true); else content();
+      if (r.chance(0.2) || W.forceAd) this.startAd(content, true); else content();
     });
   }
   startAd(then, preroll) {
     const { page } = this, W = page.world, id = this.seq; if (this.ad) return; this.page.world.log("ad starts");
     this.keep = this.now(); this.stopClock(); this.ad = true; this.el.classList.add("ad-showing"); this.base = 0; this.ev("loadeddata"); this.play();
-    page.later(page.r.int(5000, 15000), () => { if (this.seq !== id) return; this.ad = false; this.el.classList.remove("ad-showing"); this.stopClock(); this.base = this.keep; this.page.world.log("ad ends"); if (preroll) then(); else { this.userIn = new Set(W.eligibleSegs(this.media).filter((s) => this.base >= s.start && this.base < s.end).map((s) => s.uuid)); this.userAt = 0; this.ev("seeking"); this.ev("loadeddata"); this.play(); } });
+    page.later(page.r.int(5000, 15000), () => { if (this.seq !== id) return; this.ad = false; if (W.lateAdEnd) page.later(100, () => this.el.classList.remove("ad-showing")); else this.el.classList.remove("ad-showing"); this.stopClock(); this.base = this.keep; this.page.world.log("ad ends"); if (preroll) then(); else { this.userIn = new Set(W.eligibleSegs(this.media).filter((s) => this.base >= s.start && this.base < s.end).map((s) => s.uuid)); this.userAt = 0; this.ev("seeking"); this.ev("loadeddata"); this.play(); } });
   }
   play() { if (this.playing || !this.media) return; this.playing = true; this.baseAt = this.page.world.now; this.ev("play"); this.beat(); }
   pause() { if (!this.playing) return; this.stopClock(); this.ev("pause"); }

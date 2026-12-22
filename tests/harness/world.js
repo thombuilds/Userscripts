@@ -198,7 +198,7 @@ class World {
     const m = marks.videos[v.id] || marks.channels[v.ch.i];
     if (m === "pod") return true; if (m === "not") return false;
     if (m !== "none" && v.ch.script === "not") return false;
-    return v.badge || (v.kind !== "live" && v.dur >= 2400) || v.kw;
+    return v.badge || (v.kind !== "live" && v.dur >= 2400) || (v.kw && (v.kind === "live" || v.dur >= 600));
   }
   continueWatching(snapshot, removed) {
     const seen = new Set();
@@ -210,7 +210,7 @@ class World {
     const overlays = [{ thumbnailOverlayBadgeViewModel: { thumbnailBadges: [{ thumbnailBadgeViewModel: { text: v.kind === "live" ? "LIVE" : clock(v.dur) } }] } },
       { thumbnailHoverOverlayToggleActionsViewModel: { buttons: [{ toggleButtonViewModel: { title: "Watch later" } }] } }];
     if (progress) overlays.push({ thumbnailOverlayProgressBarViewModel: { startPercent: progress } });
-    const rows = [{ metadataParts: [{ text: { content: v.ch.name, commandRuns: [{ onTap: { innertubeCommand: { browseEndpoint: { canonicalBaseUrl: v.ch.url } } } }] } }] },
+    const rows = [{ metadataParts: [{ text: { content: v.ch.name, commandRuns: [{ onTap: { innertubeCommand: { browseEndpoint: { browseId: "UC" + v.ch.i, canonicalBaseUrl: v.ch.url } } } }] } }] },
       { metadataParts: [{ text: { content: v.kind === "live" ? "1.2K watching" : v.views } }, ...(v.ageText ? [{ text: { content: v.ageText } }] : [])] }];
     if (v.kind === "upcoming") { overlays[0].thumbnailOverlayBadgeViewModel.thumbnailBadges[0].thumbnailBadgeViewModel.text = "Upcoming"; rows[1].metadataParts = [{ text: { content: "Scheduled for 12/25/26, 6:00 PM" } }]; }
     if (v.badge) rows.push({ badges: [{ badgeViewModel: { badgeText: "Podcast" } }] });
@@ -220,7 +220,7 @@ class World {
   }
   renderer(v, progress) {
     const r = { videoId: v.id, title: { runs: [{ text: v.title }] }, shortViewCountText: { simpleText: v.views },
-      ownerText: { runs: [{ text: v.ch.name, navigationEndpoint: { browseEndpoint: { canonicalBaseUrl: v.ch.url } } }] },
+      ownerText: { runs: [{ text: v.ch.name, navigationEndpoint: { browseEndpoint: { browseId: "UC" + v.ch.i, canonicalBaseUrl: v.ch.url } } }] },
       thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: v.kind === "live" ? { style: "LIVE", text: { simpleText: "LIVE" } } : { style: "DEFAULT", text: { simpleText: clock(v.dur) } } },
         { thumbnailOverlayToggleButtonRenderer: { isToggled: false } }] };
     if (v.ageText) r.publishedTimeText = { simpleText: v.ageText };

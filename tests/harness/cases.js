@@ -82,6 +82,22 @@ const CASES = [
   { name: "tiles that arrived while their page was hidden", env: { quiet: true, churn: false }, expects: ["W1"], run: async (W) => {
     await wait(W, 6000); const p = W.page; await openWith(W, []); await wait(W, 3000); p.moreGrid("home"); await wait(W, 3000); const n = p.$$("ytd-rich-item-renderer .ytpod-wl").length; p.shownAt = W.now;
     W.intent = { url: "/" }; p.r.chance = () => true; p.navMs = 0; p.traverse(-1); for (let i = 0; i < 40 && (p.pending || p.shown !== "/"); i++) await wait(W, 50); delete p.r.chance; await wait(W, 700); for (const t of allTiles(p)) if (W.byId.get(idIn(t)).kind === "video" && !t.querySelector(".ytpod-wl")) W.fail("W3", "no button on " + idIn(t)); checkTiles(W, p, p.grid("home"), 0); } },
+  { name: "short clip with a podcast title", url: "/#podcasts", run: async (W) => {
+    const [a, b] = W.playable.filter((v) => v.ch.i > 3); Object.assign(a, { title: "podcast clip", dur: 120, badge: false, ageSec: 60, ageText: "1 minute ago", years: 0 }); Object.assign(b, { title: "podcast", dur: 600, badge: false, ageSec: 60, ageText: "1 minute ago", years: 0 });
+    await does(W, "reload"); await wait(W, 9000); const ids = subsTiles(W.page).map(idIn); if (ids.includes(a.id) || !ids.includes(b.id)) W.fail("P2", `clip ${ids.includes(a.id)}, 10 minutes ${ids.includes(b.id)}`); } },
+  { name: "channel link on a podcast, then Back", url: "/#podcasts", run: async (W) => {
+    const p = W.page; await wait(W, 8000); await does(W, "channel"); const url = W.intent.url; await wait(W, 5000); if (W.count.hardNav || p.path !== url || isOpen(p)) W.fail("N2", `${p.url}, ${W.count.hardNav || 0} full page loads`); await does(W, "back"); await settle(W); } },
+  { name: "a leftover Shorts link", expects: ["H1"], run: async (W) => {
+    await wait(W, 6000); const p = W.page, id = W.playable[2].id, a = p.mk("a", { href: "/shorts/" + id }, "x"); p.app.append(a); W.intent = { url: "/watch?v=" + id }; press(p, a); await wait(W, 5000); if (W.count.hardNav || p.path !== W.intent.url) W.fail("N2", `${p.url}, ${W.count.hardNav || 0} full page loads`); a.remove(); } },
+  { name: "sharp thumbnail, or the small one if there's none", url: "/#podcasts", run: async (W) => {
+    await wait(W, 8000); const p = W.page, shot = (t) => t.querySelector(".ytpod-thumb img"), ts = subsTiles(p), say = (img, type, w) => { Object.defineProperty(img, "naturalWidth", { value: w, configurable: true }); img.dispatchEvent(new p.w.Event(type)); };
+    if (ts.length < 3) throw new Error("too few tiles"); const small = (img) => /\/mqdefault\.jpg$/.test(img.src), big = (img) => img.src.endsWith("/hq720.jpg"), reset = (img) => { img.src = img.src.replace("mqdefault", "hq720"); };
+    const [a, b, c] = ts.map(shot); for (const x of [a, b, c]) { if (!big(x) && !small(x)) W.fail("P10", x.src); reset(x); }
+    say(a, "load", 1280); if (!big(a)) W.fail("P10", "a sharp one was replaced"); say(b, "load", 120); if (!small(b)) W.fail("P10", "placeholder kept"); say(c, "error", 0); if (!small(c)) W.fail("P10", "broken one kept");
+    const was = c.src; say(c, "error", 0); if (c.src !== was) W.fail("P10", "tried again"); } },
+  { name: "u pressed long after a skip", run: async (W) => {
+    await wait(W, 4000); await openWith(W, [[5, 20, "sponsor"], [100, 120, "sponsor"]]); await wait(W, 60000); const P = W.page.player; if (!P.lastSkip) throw new Error("no skip"); await ACTIONS.undoSkip(W, W.page); if (P.now() < 60) W.fail("S6", "thrown back");
+    P.userSeek(98); await wait(W, 6000); await does(W, "undoSkip"); if (!W.count.skipUndone || P.now() > 105) W.fail("S6", "no undo just after a skip"); await wait(W, 4000); } },
   { name: "Home refilled behind the Podcasts page", env: { quiet: true, churn: false }, run: async (W) => {
     await wait(W, 6000); const p = W.page; await does(W, "podcasts"); await wait(W, 5000); const ts = [...p.grid("home").children].filter((t) => W.byId.get(idIn(t))?.kind === "video" && t.querySelector(".ytpod-wl")), vids = W.videos.filter((v) => v.kind === "video" && !v.years).slice(-ts.length);
     if (ts.length < 5) throw new Error("no tiles with buttons"); ts.forEach((t, i) => p.fillItem(t, vids[i % vids.length], "lockup")); await wait(W, 3000); press(p, p.$('ytd-guide-entry-renderer a[href="/"]')); await wait(W, 40); if (isOpen(p)) throw new Error("still open");
@@ -126,6 +142,9 @@ const CASES = [
     await wait(W, 8000); await does(W, "mark"); await wait(W, 500); await does(W, "reload"); await wait(W, 800); await settle(W); } },
   { name: "damaged preferences (null)", env: { storage: "damaged", damageKey: "prefs", damageVal: "null" }, run: async (W) => { await wait(W, 3000); } },
   { name: "a reused tile's link changes before its age", env: { staged: true }, run: async (W) => { await wait(W, 5000); for (let i = 0; i < 6; i++) { await does(W, "chip"); await wait(W, 4000); } } },
+  { name: "a tile reused before the script first saw it, link before age", env: { staged: true }, run: async (W) => {
+    await wait(W, 6000); const p = W.page, vids = (old) => W.videos.filter((v) => v.kind === "video" && (old ? v.years >= 2 : !v.years)), [olds, news] = [vids(true), vids(false)], c = p.grid("home"), at = c.children.length;
+    for (let i = 0; i < 8; i++) p.place(c, at + i, olds[i % olds.length]); await wait(W, 10); for (let i = 0; i < 8; i++) p.fillItem(c.children[at + i], news[i % news.length], "lockup"); await wait(W, 6000); } },
   { name: "IF YouTube reuses tiles with no other page activity", env: { quiet: true, churn: false }, run: async (W) => {
     await wait(W, 5000); await does(W, "video"); await wait(W, 12000); const p = W.page; p.rel = p.rel.slice().reverse(); p.drawRelated(); await wait(W, 4000); } },
 ];

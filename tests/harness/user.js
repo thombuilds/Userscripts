@@ -21,6 +21,10 @@ const ACTIONS = {
     const u = a.getAttribute("href"); W.log("YOU open video", u); W.intent = { url: u }; press(p, a);
     if (r.chance(0.2) && !isOpen(p)) W.hurry = true; // often you change your mind within seconds
   },
+  channel: (W, p, r) => {
+    const a = r.pick(onScreen(p, isOpen(p) ? "#ytpod-page .ytpod-sub a" : "#ytpod-cw .ytpod-sub a")); if (!a) return false; const url = a.getAttribute("href"), had = W.count.hardNav || 0; W.log("YOU open channel", url); W.intent = { url }; press(p, a);
+    if (isOpen(p) && !p.hard) W.fail("N2", "Podcasts still open after clicking a channel");
+  },
   back: (W, p) => ACTIONS._go(W, p, -1), forward: (W, p) => ACTIONS._go(W, p, 1),
   _go: async (W, p, n) => { const i = W.tab.ptr + n, e = W.tab.stack[i]; if (!e || p.going) return false; const pod = e.url.endsWith("#podcasts"); W.log("YOU go", n < 0 ? "back" : "forward"); W.intent = pod ? { pod: true, why: ` (by going ${n < 0 ? "Back" : "Forward"})` } : { url: e.url }; if (pod) { W.podBack = W.now; p.wantFull = false; } p.traverse(n); await W.advance(26); }, // the browser needs a moment before the next click
   reload: (W, p) => { W.log("YOU reload"); W.intent = p.pending ? null : p.hash === "#podcasts" ? { pod: true, why: " (after a reload)" } : { url: p.url }; p.location.reload(); },
@@ -71,7 +75,7 @@ const ACTIONS = {
     if (what === "leave") return; await W.advance(r.int(50, 900)); if (!m.isConnected || !p.alive) return;
     const items = [...m.querySelectorAll("button")];
     if (what === "remove") { W.log("YOU remove", id, "from Continue watching", [...W.timers].some((x) => x.kind === "net" && x.owner === p) ? "(a request is running)" : ""); W.removed.add(id); p.lastCw = id; if (p.undoCw?.id === id) p.undoCw = null; W.tally("cwRemoved"); press(p, items.find((b) => /^Remove/.test(b.textContent))); if (r.chance(0.4)) { await W.advance(r.int(200, 4500)); if (p.alive && !p.pending) ACTIONS.undo(W, p); } }
-    else { const had = W.wl.has(id); W.log("YOU choose Save to Watch later for", id, had ? "(already saved)" : ""); const no = W.reqNo; press(p, items[0]); await drain(); if (W.reqNo > no && p.lastEdit?.id === id && !p.lastEdit.add) W.fail("W6", id); }
+    else { const had = W.wl.has(id); W.log("YOU choose Save to Watch later for", id, had ? "(already saved)" : ""); const was = p.lastEdit; press(p, items[0]); await drain(); if (p.lastEdit !== was && p.lastEdit?.id === id && !p.lastEdit.add) W.fail("W6", id); }
   },
   cwX: async (W, p, r) => { // the ✕ on YouTube's own tiles
     if (!homeOnScreen(p) || isOpen(p)) return false; const x = r.pick(onScreen(p, "#ytpod-cw .ytpod-cw-x")), id = x && idIn(x.parentElement); if (!id) return false;
@@ -86,7 +90,9 @@ const ACTIONS = {
     const t = !s || r.chance(0.12) ? r.int(0, P.media.dur - 5) : r.chance(0.65) ? Math.max(0, s.start - r.int(1, 30) / 10) : s.start + r.next() * (s.end - s.start) * 0.8; P.userSeek(t);
   },
   undoSkip: async (W, p, r) => {
-    if (!ACTIONS._watching(p) || !p.player.lastSkip) return false; const P = p.player, { seg } = P.lastSkip; W.log("YOU press u to undo the skip"); W.tally("skipUndone");
+    if (!ACTIONS._watching(p) || !p.player.lastSkip) return false; const P = p.player, { seg } = P.lastSkip, end = W.blocks(P.media).find((b) => b.uuids.includes(seg.uuid || seg.uuids[0])).end, far = P.now() - end; if (far > 29 && far < 31) return false;
+    if (far > 30) { W.log("YOU press u long after a skip"); P.undoing = {}; key(p, "u"); if (P.undoing.to != null) W.fail("S6", `went back ${far.toFixed(0)} s after the skip`); P.undoing = null; P.lastSkip = null; return; }
+    W.log("YOU press u to undo the skip"); W.tally("skipUndone");
     P.undoing = {}; P.lastSkip = null; key(p, "u"); const to = P.undoing.to; P.undoing = null; const block = W.blocks(P.media).find((b) => b.uuids.includes(seg.uuid)); for (const u of block.uuids) P.undone.add(u); P.undoAt = W.now; P.userIn = new Set();
     if (to == null) W.fail("S6", "nothing happened"); else if (Math.abs(to - seg.start) > 0.05 && Math.abs(to - block.start) > 0.05) W.fail("S6", `went to ${to}, the segment starts at ${seg.start}`);
   },
@@ -105,12 +111,12 @@ const ACTIONS = {
   full: (W, p, r) => { if (W.env.storage !== "full") return false; W.storageFull = !W.storageFull; W.log("storage full:", W.storageFull); },
 };
 const WEIGHTS = {
-  mixed: { logo: 5, guideHome: 3, podcasts: 9, link: 4, search: 3, video: 8, back: 8, forward: 4, reload: 2, scrollHome: 6, chip: 3, rebuild: 1, sidebar: 2, resize: 1, tab: 4, more: 3, scrollPod: 4, refresh: 1, mark: 4, dialog: 1, otherTab: 0.5, undo: 5, wl: 5, cwMenu: 5, cwX: 3, tabAway: 1, playPause: 1, seek: 5, undoSkip: 8, speed: 1, ad: 1, column: 4, net: 2, full: 1 },
+  mixed: { logo: 5, guideHome: 3, podcasts: 9, channel: 2, link: 4, search: 3, video: 8, back: 8, forward: 4, reload: 2, scrollHome: 6, chip: 3, rebuild: 1, sidebar: 2, resize: 1, tab: 4, more: 3, scrollPod: 4, refresh: 1, mark: 4, dialog: 1, otherTab: 0.5, undo: 5, wl: 5, cwMenu: 5, cwX: 3, tabAway: 1, playPause: 1, seek: 5, undoSkip: 8, speed: 1, ad: 1, column: 4, net: 2, full: 1 },
   cw: { cwX: 12, tabAway: 3, logo: 8, guideHome: 3, podcasts: 2, video: 5, back: 7, forward: 2, reload: 4, scrollHome: 3, chip: 3, rebuild: 4, undo: 14, wl: 3, cwMenu: 26, net: 5, full: 3, search: 2 },
   podcasts: { tabAway: 1, podcasts: 10, logo: 2, back: 4, forward: 3, video: 4, reload: 4, tab: 9, more: 9, scrollPod: 9, refresh: 4, mark: 14, dialog: 4, otherTab: 1.5, undo: 7, wl: 3, net: 4, search: 1 },
   home: { logo: 6, scrollHome: 18, chip: 14, rebuild: 4, video: 4, back: 6, forward: 2, podcasts: 4, link: 5, wl: 5, reload: 1, resize: 3, net: 1, sidebar: 2 },
   player: { video: 12, seek: 26, undoSkip: 34, playPause: 5, speed: 4, ad: 9, column: 12, back: 4, forward: 2, podcasts: 2, net: 2, wl: 2 },
-  nav: { logo: 10, guideHome: 8, podcasts: 20, link: 10, search: 8, video: 12, back: 22, forward: 10, reload: 1, net: 2, tab: 1, cwMenu: 2 },
+  nav: { logo: 10, guideHome: 8, podcasts: 20, channel: 4, link: 10, search: 8, video: 12, back: 22, forward: 10, reload: 1, net: 2, tab: 1, cwMenu: 2 },
   wl: { tabAway: 2, wl: 30, chip: 14, scrollHome: 6, video: 8, back: 5, logo: 5, podcasts: 5, link: 4, undo: 7, net: 4, column: 5, search: 4, cwMenu: 4 },
 };
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.18.5
+// @version      1.19.0
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -81,7 +81,9 @@
     // A video at least this long counts as a podcast.
     minDurationMinutes: 40,
 
-    // A title matching any of these counts as a podcast.
+    // A title matching any of these counts as a podcast, if the video is at
+    // least titleMinMinutes long (so not a 2-minute clip or trailer; 0 = any length).
+    titleMinMinutes: 10,
     titleKeywords: [
       /\bpodcast/i, // podcast, podcasts
       /\bepisode\b/i,
@@ -144,11 +146,13 @@
     sidebarThumbWidth: 200,
     // SponsorBlock (see section 12b): skip these segment categories automatically.
     // Others: "intro", "outro", "preview", "filler", "music_offtopic".
-    // sponsorBlockUndoKey jumps back to the last skipped segment and stops skipping it.
+    // sponsorBlockUndoKey jumps back to the last skipped segment and stops skipping it;
+    // only while you're within sponsorBlockUndoSeconds of where the skip landed (0 = always).
     // Channels in sponsorBlockAllowChannels are never skipped (name or @handle).
     sponsorBlock: true,
     sponsorBlockCategories: ["sponsor", "selfpromo", "interaction"],
     sponsorBlockUndoKey: "u",
+    sponsorBlockUndoSeconds: 30,
     sponsorBlockAllowChannels: [],
     // A clock button next to each video's three-dots menu (a blue check when the
     // video is already in Watch later): click to add / remove it.
@@ -198,7 +202,7 @@
     debug: false,
   };
 
-  const VERSION = "1.18.5"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.19.0"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -313,6 +317,19 @@
     return svg;
   }
 
+  /**
+   * A video's thumbnail: 1280 px wide, or 320 px for videos that have no large
+   * one (YouTube then sends a 120 px placeholder).
+   */
+  function thumbImg(id) {
+    const url = (name) => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/${name}.jpg`;
+    const img = h("img", { src: url("hq720"), alt: "", loading: "lazy" });
+    const small = () => { if (!img.src.includes("/mqdefault")) img.src = url("mqdefault"); };
+    img.addEventListener("load", () => img.naturalWidth <= 120 && small());
+    img.addEventListener("error", small);
+    return img;
+  }
+
   // "1:02:33" / "45:10"
   const DUR_RE = /^\d{1,3}(?::\d{2}){1,2}$/;
   const parseDuration = (t) =>
@@ -412,7 +429,7 @@
   /* ======================================================================
    * 4. YOUTUBE DATA
    *    Every source ends up as the same plain "video" object:
-   *    { id, title, channel, channelUrl, durationText, durationSec,
+   *    { id, title, channel, channelUrl, channelId, durationText, durationSec,
    *      publishedText, viewsText, progress (0-100), badges: [strings] }
    * ==================================================================== */
 
@@ -424,6 +441,7 @@
       title: (o.title || "").trim(),
       channel: (o.channel || "").trim(),
       channelUrl: o.channelUrl || "",
+      channelId: o.channelId || "", // "UC…": needed to open the channel without a page reload
       durationText,
       durationSec: parseDuration(durationText),
       publishedText: (o.publishedText || "").trim(),
@@ -451,6 +469,7 @@
       title: textOf(r.title) || r.title?.accessibility?.accessibilityData?.label,
       channel: textOf(owner),
       channelUrl: ownerNav?.browseEndpoint?.canonicalBaseUrl || ownerNav?.commandMetadata?.webCommandMetadata?.url,
+      channelId: ownerNav?.browseEndpoint?.browseId,
       durationText: textOf(r.lengthText) || textOf(timeOv?.text),
       publishedText: textOf(r.publishedTimeText),
       viewsText: textOf(r.shortViewCountText) || textOf(r.viewCountText),
@@ -468,10 +487,9 @@
     const firstRow = rows[0]?.metadataParts || [];
     const parts = rows.flatMap((r) => (r.metadataParts || []).map((p) => textOf(p.text)).filter(Boolean));
 
-    let channelUrl = "";
+    let owner = null;
     walk([md.image, firstRow], (o) => {
-      const u = o.browseEndpoint?.canonicalBaseUrl;
-      if (u && !channelUrl) channelUrl = u;
+      if (o.browseEndpoint?.canonicalBaseUrl) owner ||= o.browseEndpoint;
       return false;
     });
 
@@ -497,7 +515,8 @@
       id: l.contentId,
       title: textOf(md.title),
       channel: textOf(firstRow[0]?.text),
-      channelUrl,
+      channelUrl: owner?.canonicalBaseUrl,
+      channelId: owner?.browseId,
       durationText: badgeTexts.find((t) => DUR_RE.test(t.trim())) || "",
       publishedText: parts.find((t) => AGO_RE.test(t)) || "",
       viewsText: viewsFrom(parts),
@@ -681,7 +700,8 @@
     if (CONFIG.useYouTubeBadge && v.badges?.some((b) => /^podcast$/i.test(b))) return { isPodcast: true, reason: "YouTube Podcast badge" };
     if (v.durationSec != null && v.durationSec >= CONFIG.minDurationMinutes * 60)
       return { isPodcast: true, reason: `≥ ${CONFIG.minDurationMinutes} min` };
-    const kw = CONFIG.titleKeywords.find((re) => re.test(v.title || ""));
+    const longEnough = v.durationSec == null || v.durationSec >= CONFIG.titleMinMinutes * 60; // null: live
+    const kw = longEnough && CONFIG.titleKeywords.find((re) => re.test(v.title || ""));
     if (kw) return { isPodcast: true, reason: `Title: “${(v.title.match(kw) || [""])[0]}”` };
     return { isPodcast: false, reason: "No podcast signal" };
   }
@@ -1768,13 +1788,13 @@
     // Watched videos are never hidden; they just get the red progress bar.
     return h("div", { class: "ytpod-tile ytpod-wl-host" },
       h("a", { class: "ytpod-thumb" + (progress > 0 ? " ytpod-has-prog" : ""), href: url, onclick: (e) => onWatchClick(e, v) },
-        h("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", loading: "lazy" }),
+        thumbImg(v.id),
         v.durationText && h("span", { class: "ytpod-dur" }, v.durationText),
         progress > 0 && h("div", { class: "ytpod-prog" }, h("div", { style: { width: progress + "%" } }))),
       h("div", { class: "ytpod-meta" },
         h("a", { class: "ytpod-title", href: url, title: v.title, onclick: (e) => onWatchClick(e, v) }, v.title || "(untitled)"),
         h("div", { class: "ytpod-sub", title: whenTitle },
-          v.channelUrl ? h("a", { href: v.channelUrl }, v.channel) : v.channel,
+          channelLink(v),
           [v.viewsText, when].filter(Boolean).map((t, i) => (i || v.channel ? " • " : "") + t).join("")),
         h("div", { class: "ytpod-actions" },
           wlButton(v.id),
@@ -1867,6 +1887,30 @@
     reopenUntil = 0;
     closePodcasts({ restoreScroll: false });
     spaNavigate(url, v.id);
+  }
+
+  /** The channel name in our tiles, as a link if we know where to. */
+  const channelLink = (v) => (v.channelUrl ? h("a", { href: v.channelUrl, onclick: (e) => onChannelClick(e, v) }, v.channel) : v.channel);
+
+  function onChannelClick(e, v) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!v.channelId) return; // not known (a row saved by an older version): normal page load
+    e.preventDefault();
+    openChannel(v);
+  }
+
+  /** Go to a video's channel, without a full page reload if possible. UNSURE: rootVe value. */
+  function openChannel(v) {
+    if (!v.channelId) {
+      location.href = v.channelUrl;
+      return;
+    }
+    reopenUntil = 0;
+    closePodcasts({ restoreScroll: false });
+    spaNavigateTo(v.channelUrl, {
+      commandMetadata: { webCommandMetadata: { url: v.channelUrl, webPageType: "WEB_PAGE_TYPE_CHANNEL", rootVe: 3611 } },
+      browseEndpoint: { browseId: v.channelId, canonicalBaseUrl: v.channelUrl },
+    });
   }
 
   /**
@@ -2586,7 +2630,8 @@
    *
    *    Skips only when playback runs into a segment. Seeking into one yourself
    *    (dragging the progress bar there) plays it. The undo key jumps back to
-   *    the start of the last skipped segment and stops skipping it for this video.
+   *    the start of the last skipped segment and stops skipping it for this
+   *    video, if the skip was just now (sponsorBlockUndoSeconds of video ago).
    * ==================================================================== */
 
   const SB_API = "https://sponsor.ajay.app/api/skipSegments/";
@@ -2813,9 +2858,11 @@
     if (!location.pathname.startsWith("/watch") || state.open || !sb.lastSkip) return;
     const video = document.querySelector("#movie_player video");
     if (!video || sb.videoId !== sbCurrentId()) return;
+    const seg = sb.lastSkip;
+    const limit = CONFIG.sponsorBlockUndoSeconds;
+    if (limit && Math.abs(video.currentTime - seg.end) > limit) return; // long past it: a late press shouldn't throw you back
     e.preventDefault();
     e.stopPropagation();
-    const seg = sb.lastSkip;
     sb.lastSkip = null;
     sb.disabled.add(seg.uuid);
     sb.ourSeek = seg.start;
@@ -3169,8 +3216,8 @@
    * Home feed: hide tiles older than CONFIG.homeHideOlderThanYears, read from
    * the tile's "3 years ago" text. Only whole metadata pieces are matched
    * ("2 years ago", "Streamed 2 years ago"), never the title. Rechecked when
-   * YouTube reuses a tile for another video, and for 3 more seconds after that:
-   * the link may change a moment before the age does. UNSURE: element names.
+   * YouTube reuses a tile for another video, and until its link has been the
+   * same for 3 s: the link may change before the age does. UNSURE: element names.
    */
   const AGE_ONLY_RE = new RegExp(`^(?:streamed\\s+|premiered\\s+)?${AGO_RE.source}$`, "i");
   let ageTimer = 0;
@@ -3187,14 +3234,15 @@
     for (const tile of document.querySelectorAll('ytd-browse[page-subtype="home"]:not([hidden]) ytd-rich-item-renderer')) {
       if (tile.closest("#ytpod-cw")) continue; // Continue watching: any age is fine
       const href = tile.querySelector('a[href*="/watch?v="]')?.getAttribute("href") || "";
-      const sure = !(tile.ytpodSureAt > now);
-      if (href && sure && tile.dataset.ytpodAge === href) continue;
-      if (tile.dataset.ytpodAge && tile.dataset.ytpodAge !== href) { // reused for something else
-        forget(tile);
+      if (href !== tile.ytpodHref) { // new here, or reused for something else
+        tile.ytpodHref = href;
         tile.ytpodSureAt = now + 3000;
+        if (tile.dataset.ytpodAge) forget(tile);
       }
       if (!href) continue;
-      if (tile.ytpodSureAt > now) settling = true;
+      const sure = now >= tile.ytpodSureAt;
+      if (sure && tile.dataset.ytpodAge === href) continue;
+      if (!sure) settling = true;
       let age = null; // null = no upload time rendered yet (or none: mixes, live)
       for (const el of tile.querySelectorAll("span, yt-formatted-string")) {
         if (el.closest("#video-title, h3")) continue;
@@ -3287,7 +3335,7 @@
     e.stopPropagation();
     const url = `/watch?v=${id}`;
     if (e.metaKey || e.ctrlKey) window.open(url, "_blank");
-    else location.href = url;
+    else spaNavigate(url, id);
   }, true);
 
   /* ======================================================================
@@ -3497,7 +3545,7 @@
     const url = `/watch?v=${encodeURIComponent(v.id)}`;
     const progress = Math.min(100, v.progress || 0);
     const thumb = h("a", { class: "ytpod-thumb ytpod-has-prog", href: url, onclick: (e) => onWatchClick(e, v) },
-      h("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", loading: "lazy" }),
+      thumbImg(v.id),
       v.durationText && h("span", { class: "ytpod-dur" }, v.durationText),
       h("div", { class: "ytpod-prog" }, h("div", { style: { width: progress + "%" } })));
     const tile = h("div", { class: "ytpod-tile ytpod-wl-host ytpod-cw-tile" },
@@ -3506,7 +3554,7 @@
         h("div", { class: "ytpod-cw-text" },
           h("a", { class: "ytpod-title", href: url, title: v.title, onclick: (e) => onWatchClick(e, v) }, v.title || "(untitled)"),
           h("div", { class: "ytpod-sub" },
-            v.channelUrl ? h("a", { href: v.channelUrl }, v.channel) : v.channel,
+            channelLink(v),
             v.durationSec ? `${v.channel ? " • " : ""}${Math.max(1, Math.round(v.durationSec * (1 - progress / 100) / 60))} min left` : "")),
         h("div", { class: "ytpod-actions" },
           wlButton(v.id),
@@ -3617,7 +3665,7 @@
     const menu = h("div", { id: "ytpod-cw-menu", role: "menu", dataset: { id: v.id } },
       item("Save to Watch later", () => saveWatchLater(v.id)),
       item("Open in new tab", () => window.open(url, "_blank")),
-      v.channelUrl && item("Go to channel", () => { location.href = v.channelUrl; }),
+      v.channelUrl && item("Go to channel", () => openChannel(v)),
       item("Copy link", () => navigator.clipboard?.writeText(url).then(() => toast("Link copied"))),
       item("Remove from Continue watching", () => cwRemove(v)));
     document.body.appendChild(menu);

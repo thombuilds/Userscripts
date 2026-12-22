@@ -20,7 +20,7 @@ const MUTANTS = [
   { name: "every other loaded page dropped", find: 'ingest(videos);\n        pages++;', put: 'if (pages % 2) ingest(videos);\n        pages++;', expect: ["P2"] },
   { name: "oldest subscriptions first", find: 'if (pa !== pb) return pb - pa;', put: 'if (pa !== pb) return pa - pb;', expect: ["P7"] },
   { name: "Shorts not hidden", find: 'if (!CONFIG.hideShorts) return "";', put: 'return "";', expect: ["H1"] },
-  { name: "reused tile keeps the old video's age verdict", find: 'if (href && sure && tile.dataset.ytpodAge === href) continue;', put: 'if (tile.dataset.ytpodAge) continue;', env: { profile: 'home', reuse: 'inplace' }, expect: ["H2", "H3"] },
+  { name: "reused tile keeps the old video's age verdict", find: 'if (href !== tile.ytpodHref) {', put: 'if (!tile.ytpodHref) {', also: ['if (sure && tile.dataset.ytpodAge === href) continue;', 'if (tile.dataset.ytpodAge) continue;'], env: { profile: 'home', reuse: 'inplace' }, expect: ["H2", "H3"] },
   { name: "old-video hiding reaches Continue watching", find: 'if (tile.closest("#ytpod-cw")) continue;', put: '', expect: ["H4"] },
   { name: "column scrolling set up only on the first page", find: 'runStep(syncSideWheel);\n    if (location.pathname === "/")', put: 'if (location.pathname === "/")', env: { profile: 'player' }, expect: ["H5"] },
   { name: "late SponsorBlock reply used for the next video", find: 'if (sb.videoId !== id) return; // moved on meanwhile', put: '', env: { profile: 'player', net: 'slow' }, runs: 72, expect: ["S1"] },

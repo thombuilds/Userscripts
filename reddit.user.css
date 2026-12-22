@@ -1,7 +1,7 @@
 /* ==UserStyle==
 @name         Reddit Tweaks – anti-flash
 @description  Companion to reddit.user.js: paints the background instantly and hides the page until the script's styles are in, so there's no flash of Reddit's own design.
-@version      1.1.2
+@version      1.1.3
 @match        https://old.reddit.com/*
 @match        https://www.reddit.com/*
 @match        https://reddit.com/*
@@ -28,8 +28,10 @@
  * Keep the color in sync with the dark --nw-bg in reddit.user.js.
  */
 
-/* 1. Background color immediately */
-:root:has(link[href*="redditstatic.com"]):not(:has(shreddit-app)) {
+/* 1. Background color immediately – only until the script has styled the page
+ *    (.nw-styled). This sheet's !important beats the script's, so leaving it on
+ *    would cover the script's gradient with a flat color. */
+:root:has(link[href*="redditstatic.com"]):not(:has(shreddit-app)):not(.nw-styled) {
   background: #12141a !important;          /* dark --nw-bg (always dark) */
 }
 

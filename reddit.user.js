@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.8
+// @version      1.6.9
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -3280,6 +3280,9 @@
   // (Section 3k then styles the new posts like the rest.)
 
   let loadingMore = false;
+  const RETRY_MS = 10000;      // wait after a failed load; doubles each time, up to…
+  const RETRY_MAX_MS = 80000;
+  let retryMs = RETRY_MS;
 
   async function loadNextPage(table, observer) {
     const nav = table.querySelector(":scope > .nav-buttons");
@@ -3316,6 +3319,8 @@
         frag.appendChild(clear);
       });
 
+      retryMs = RETRY_MS;
+
       // Replace our old "next" with the new page's (or nothing on the last page).
       const newNav = newTable.querySelector(":scope > .nav-buttons");
       status.remove();
@@ -3327,10 +3332,13 @@
         nav.remove();
       }
     } catch (err) {
-      // Something went wrong: put the normal "next ›" button back.
+      // Something went wrong: put the normal "next ›" button back, and watch
+      // it again in a while (e.g. the connection was down for a moment).
       console.warn("[Reddit Tweaks] infinite scroll failed:", err);
       status.remove();
       nav.hidden = false;
+      setTimeout(() => observer.observe(nav), retryMs);
+      retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
     } finally {
       loadingMore = false;
     }

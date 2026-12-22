@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Tweaks (Narwhal-style old.reddit)
 // @description  Restyles old.reddit.com into a clean, minimal, app-like layout.
-// @version      1.6.10
+// @version      1.6.11
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/reddit.user.js
 // @match        https://old.reddit.com/*
@@ -3067,7 +3067,12 @@
         cache[name] = { url, t: now };   // "" is cached too (= no icon)
         showSubIcon(avatars.get(name), url);
       } catch (err) {
+        // Private, banned, or too many requests: keep the old icon if there is
+        // one, and try again in an hour instead of on every page.
         console.warn(`[Reddit Tweaks] icon for r/${name} failed:`, err);
+        const url = cache[name] ? cache[name].url : "";
+        cache[name] = { url, t: now - maxAge + 60 * 60 * 1000 };
+        showSubIcon(avatars.get(name), url);
       }
     }));
     writeIconCache(cache);

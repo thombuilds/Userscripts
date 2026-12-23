@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.19.1
+// @version      1.19.2
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -120,7 +120,7 @@
 
     // ---- Player ----
     // Rounded corners on the video player (px). 0 = YouTube's own square corners.
-    // Normal mode only; not in theater mode or fullscreen.
+    // Normal and theater mode (there the video itself, not the glow); not in fullscreen.
     playerRadius: 12,
     hideSubtitles: true, // CC button + the captions themselves
     hideAirPlay: true,
@@ -203,7 +203,7 @@
     debug: false,
   };
 
-  const VERSION = "1.19.1"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.19.2"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -2069,6 +2069,40 @@
       }`;
   }
 
+  // UNSURE: YouTube's theater / fullscreen attributes and class names
+  const THEATER_BOX_SEL =
+    "ytd-watch-flexy[theater]:not([fullscreen]) #movie_player:not(:fullscreen):not(.ytp-fullscreen) .html5-video-container.ytpod-video-box";
+
+  /*
+   * Theater mode corners: YouTube places the <video> inside the full-width
+   * player with inline left/top/width/height, in a wrapper that has no size of
+   * its own. Copy those numbers to the wrapper, so playerCss can round it.
+   */
+  let fittedVideo = null;
+  const videoStyleObserver = new MutationObserver(() => fitVideoBox());
+
+  function fitVideoBox() {
+    const box = fittedVideo?.parentElement;
+    if (!box?.classList.contains("html5-video-container")) return;
+    const sides = ["left", "top", "width", "height"];
+    const placed = sides.every((k) => /^-?[\d.]+px$/.test(fittedVideo.style[k])) &&
+      !box.querySelector("canvas"); // 360° videos draw on a canvas here: leave those alone
+    if (placed) for (const k of sides) box.style.setProperty(`--ytpod-video-${k}`, fittedVideo.style[k]);
+    box.classList.toggle("ytpod-video-box", placed);
+  }
+
+  function watchVideoBox() {
+    if (!CONFIG.playerRadius) return;
+    const video = document.querySelector("#movie_player .html5-video-container > video");
+    if (!video) return;
+    if (video !== fittedVideo) {
+      fittedVideo = video;
+      videoStyleObserver.disconnect();
+      videoStyleObserver.observe(video, { attributes: true, attributeFilter: ["style"] });
+    }
+    fitVideoBox();
+  }
+
   function playerCss() {
     let css = `
       /* Settings menu items we filtered out (see filterSettingsMenus). */
@@ -2124,11 +2158,21 @@
       css += `
       /* The box, not the <video>: a video that isn't exactly the box's shape
          leaves black bars, and rounding the video alone showed them as a strip.
-         Normal mode only: not in theater mode or fullscreen. */
+         Normal mode only: in theater mode this box is the full width, glow included. */
       ytd-watch-flexy:not([fullscreen]):not([theater]) #ytd-player,
       ytd-watch-flexy:not([fullscreen]):not([theater]) #movie_player:not(:fullscreen) {
         border-radius: ${r}px !important; overflow: hidden !important;
-      }`;
+      }
+      /* Theater mode: the video's own wrapper, sized to the video by fitVideoBox.
+         Safari ignores border-radius, clip-path and masks on the <video> itself
+         (tried in 1.16.3-1.16.6), but does clip it to a rounded box around it. */
+      ${THEATER_BOX_SEL} {
+        position: absolute !important; isolation: isolate;
+        left: var(--ytpod-video-left) !important; top: var(--ytpod-video-top) !important;
+        width: var(--ytpod-video-width) !important; height: var(--ytpod-video-height) !important;
+        border-radius: ${r}px !important; overflow: hidden !important;
+      }
+      ${THEATER_BOX_SEL} > video { left: 0 !important; top: 0 !important; }`;
     }
     if (CONFIG.hideSubtitles)
       css += `
@@ -2208,6 +2252,7 @@
   document.addEventListener("loadeddata", (e) => {
     if (!(e.target instanceof HTMLVideoElement) || !e.target.closest("#movie_player")) return;
     applyHighestQuality();
+    runStep(watchVideoBox);
     loadedVideoId = addressVideoId();
     sbSync(e.target); // SponsorBlock: new video → fetch its segments
   }, true);
@@ -3880,7 +3925,7 @@
   // One observer for everything: YouTube renders lazily (guide, Home tiles), so
   // we re-check at most every 500 ms while the DOM keeps changing.
   const TICK_STEPS = [
-    ensureGuideEntries, watchPlayers, ensurePipButtons, ensureWlButtons, filterSettingsMenus, watchGrids,
+    ensureGuideEntries, watchPlayers, watchVideoBox, ensurePipButtons, ensureWlButtons, filterSettingsMenus, watchGrids,
     hideShortsByText, hideShelvesByTitle, hideOldHomeVideos, ensureContinueWatching, hideGuideSections,
     compactSidebar, sbSync,
     function remountPage() { if (state.open) mountPage(); }, // in case YouTube rebuilt #page-manager

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.19.2
+// @version      1.19.3
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -203,7 +203,7 @@
     debug: false,
   };
 
-  const VERSION = "1.19.2"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.19.3"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -2074,22 +2074,38 @@
     "ytd-watch-flexy[theater]:not([fullscreen]) #movie_player:not(:fullscreen):not(.ytp-fullscreen) .html5-video-container.ytpod-video-box";
 
   /*
-   * Theater mode corners: YouTube places the <video> inside the full-width
-   * player with inline left/top/width/height, in a wrapper that has no size of
-   * its own. Copy those numbers to the wrapper, so playerCss can round it.
+   * Theater mode corners. In Safari YouTube makes the <video> as wide as the
+   * whole player and centers the picture inside it (object-fit: contain), so
+   * rounding the <video> only rounds its empty outer corners. Work out where the
+   * picture is and give the video's wrapper that box; playerCss rounds it.
    */
   let fittedVideo = null;
   const videoStyleObserver = new MutationObserver(() => fitVideoBox());
 
   function fitVideoBox() {
-    const box = fittedVideo?.parentElement;
+    const v = fittedVideo;
+    const box = v?.parentElement;
     if (!box?.classList.contains("html5-video-container")) return;
-    const sides = ["left", "top", "width", "height"];
-    const placed = sides.every((k) => /^-?[\d.]+px$/.test(fittedVideo.style[k])) &&
+    // YouTube's own inline numbers: they stay the same when our CSS overrides them.
+    const px = (k) => (v.style[k].endsWith("px") ? parseFloat(v.style[k]) : NaN);
+    const scale = Math.min(px("width") / v.videoWidth, px("height") / v.videoHeight);
+    const width = Math.round(v.videoWidth * scale);
+    const height = Math.round(v.videoHeight * scale);
+    const rect = {
+      left: Math.round(px("left") + (px("width") - width) / 2),
+      top: Math.round(px("top") + (px("height") - height) / 2),
+      width, height,
+    };
+    const placed = Object.values(rect).every(Number.isFinite) && // not finite: size not known yet
       !box.querySelector("canvas"); // 360° videos draw on a canvas here: leave those alone
-    if (placed) for (const k of sides) box.style.setProperty(`--ytpod-video-${k}`, fittedVideo.style[k]);
+    if (placed) for (const k in rect) box.style.setProperty(`--ytpod-video-${k}`, `${rect[k]}px`);
     box.classList.toggle("ytpod-video-box", placed);
   }
+
+  // The picture's shape changed (an ad and the video can differ).
+  document.addEventListener("resize", (e) => {
+    if (e.target === fittedVideo) fitVideoBox();
+  }, true);
 
   function watchVideoBox() {
     if (!CONFIG.playerRadius) return;
@@ -2163,16 +2179,17 @@
       ytd-watch-flexy:not([fullscreen]):not([theater]) #movie_player:not(:fullscreen) {
         border-radius: ${r}px !important; overflow: hidden !important;
       }
-      /* Theater mode: the video's own wrapper, sized to the video by fitVideoBox.
-         Safari ignores border-radius, clip-path and masks on the <video> itself
-         (tried in 1.16.3-1.16.6), but does clip it to a rounded box around it. */
+      /* Theater mode: the video's own wrapper, sized to the picture by fitVideoBox. */
       ${THEATER_BOX_SEL} {
         position: absolute !important; isolation: isolate;
         left: var(--ytpod-video-left) !important; top: var(--ytpod-video-top) !important;
         width: var(--ytpod-video-width) !important; height: var(--ytpod-video-height) !important;
         border-radius: ${r}px !important; overflow: hidden !important;
       }
-      ${THEATER_BOX_SEL} > video { left: 0 !important; top: 0 !important; }`;
+      ${THEATER_BOX_SEL} > video {
+        left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important;
+        object-fit: cover !important; /* the box is rounded to whole pixels: no hairline bars */
+      }`;
     }
     if (CONFIG.hideSubtitles)
       css += `

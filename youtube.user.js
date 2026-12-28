@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.19.3
+// @version      1.20.0
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -117,6 +117,9 @@
     // Podcasts page: load more automatically when you scroll near the bottom.
     infiniteScroll: true,
     autoLoadMarginPx: 1200, // start loading this far before the actual bottom
+    // Podcasts page (both tabs): hide videos labeled "N years ago" with N at
+    // least this. Same rule as homeHideOlderThanYears below; 0 = show everything.
+    podcastsHideOlderThanYears: 1,
 
     // ---- Player ----
     // Rounded corners on the video player (px). 0 = YouTube's own square corners.
@@ -203,7 +206,7 @@
     debug: false,
   };
 
-  const VERSION = "1.19.3"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.20.0"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -707,6 +710,13 @@
     return { isPodcast: false, reason: "No podcast signal" };
   }
 
+  /** Too old for the Podcasts page (CONFIG.podcastsHideOlderThanYears)? No upload time (live…) = no. */
+  function tooOldForPodcasts(v) {
+    const minYears = CONFIG.podcastsHideOlderThanYears;
+    const m = minYears ? AGO_RE.exec(v.publishedText || "") : null;
+    return !!m && unitOf(m[2]) === "year" && Number(m[1]) >= minYears;
+  }
+
   /** Remember a channel's name and handle so the Marked channels list can show it. → changed? */
   function rememberChannel(v) {
     const key = mainKey(v);
@@ -998,7 +1008,7 @@
         v.order = ++state.order;
         stampAge(v, f.baseTime);
         f.items.set(v.id, v);
-        if (classify(v).isPodcast) newPods++;
+        if (classify(v).isPodcast && !tooOldForPodcasts(v)) newPods++;
       }
     };
     try {
@@ -1720,7 +1730,7 @@
 
   function renderSection(kind, list, feed) {
     const s = sections[kind];
-    const podcasts = list.filter((x) => x.cls.isPodcast);
+    const podcasts = list.filter((x) => x.cls.isPodcast && !tooOldForPodcasts(x.v));
     const shown = podcasts;
 
     tabs[kind].count.textContent = feed.loading && !podcasts.length ? "…" : String(podcasts.length);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
-// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes); Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.20.0
+// @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes), with what's skipped in yellow on the timeline; Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
+// @version      1.21.0
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -25,7 +25,7 @@
  *  10. PODCASTS PAGE       – the overlay page, sections, tiles, buttons, toast
  *  11. NAVIGATION          – #podcasts hash, back/forward, YouTube SPA events
  *  12. PLAYER              – hide subtitles/AirPlay, force highest quality, trim the settings menu, PiP button
- *  12b. SPONSORBLOCK      – skip sponsor segments (SponsorBlock API), "u" to undo a skip
+ *  12b. SPONSORBLOCK      – skip sponsor segments (SponsorBlock API), "u" to undo a skip, yellow marks on the timeline
  *  12c. WATCH LATER       – add/remove Watch later button next to each video's three-dots menu
  *  13. SHORTS              – hide Shorts everywhere, open /shorts/ links in the normal player
  *  14. GRID LAYOUT         – 5 tiles per row on every YouTube video grid, same as the Podcasts page
@@ -158,6 +158,8 @@
     sponsorBlockUndoKey: "u",
     sponsorBlockUndoSeconds: 30,
     sponsorBlockAllowChannels: [],
+    // What gets skipped is this color on the video's timeline ("" = no marks).
+    sponsorBlockMarkColor: "#ffd600",
     // A clock button next to each video's three-dots menu (a blue check when the
     // video is already in Watch later): click to add / remove it.
     watchLaterButton: true,
@@ -206,7 +208,7 @@
     debug: false,
   };
 
-  const VERSION = "1.20.0"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.21.0"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -2201,6 +2203,14 @@
         object-fit: cover !important; /* the box is rounded to whole pixels: no hairline bars */
       }`;
     }
+    if (CONFIG.sponsorBlock && CONFIG.sponsorBlockMarkColor)
+      css += `
+      /* Over the played part (34) and the hover shade (35), under the handle: see sbMarks. */
+      .ytpod-sb-mark {
+        position: absolute; top: 0; height: 100%; z-index: 36; pointer-events: none;
+        background: ${CONFIG.sponsorBlockMarkColor};
+      }
+      :is(.ad-showing, .ad-interrupting) .ytpod-sb-mark { display: none; }`;
     if (CONFIG.hideSubtitles)
       css += `
       .ytp-subtitles-button,
@@ -2453,6 +2463,7 @@
       new MutationObserver((muts) => {
         if (!muts.some(hasElementChange)) return;
         scheduleMenuFilter();
+        if (player.id === "movie_player") runStep(sbMarks); // the timeline may have been rebuilt (chapters came in)
         // The main observer ignores the player, so ask for a tick here while the
         // controls still lack our PiP button (player just built or rebuilt them).
         if (CONFIG.pipButton && !player.querySelector(".ytpod-pip-button")) scheduleTick();
@@ -2705,6 +2716,9 @@
    *    (dragging the progress bar there) plays it. The undo key jumps back to
    *    the start of the last skipped segment and stops skipping it for this
    *    video, if the skip was just now (sponsorBlockUndoSeconds of video ago).
+   *
+   *    What's skipped is yellow on the timeline, like in the Playback app: also
+   *    over the played part, so you can find it to go back to.
    * ==================================================================== */
 
   const SB_API = "https://sponsor.ajay.app/api/skipSegments/";
@@ -2831,6 +2845,7 @@
     sb.lastSkip = null;
     sb.userInside = "";
     clearTimeout(sb.timer);
+    runStep(sbMarks); // the last video's go
     if (sbIsLive(video)) return;
     sbLoad(video, id);
   }
@@ -2844,6 +2859,7 @@
       if (sb.movedTo !== null) sb.userInside = sbSegmentAt(sb.movedTo)?.uuid || "";
       // Always printed (one line per video), so you can see it's working.
       console.info(`[YT Tweaks] SponsorBlock: ${segs.length} segment${segs.length === 1 ? "" : "s"} to skip in ${id}`);
+      runStep(sbMarks);
       sbCheck(video);
     }, () => {
       if (attempt > 3) return;
@@ -2860,6 +2876,7 @@
     video.addEventListener("timeupdate", () => sbCheck(video));
     video.addEventListener("play", () => sbCheck(video));
     video.addEventListener("ratechange", () => sbSchedule(video));
+    video.addEventListener("durationchange", () => runStep(sbMarks));
     video.addEventListener("pause", () => clearTimeout(sb.timer));
     video.addEventListener("seeking", () => {
       const ours = Math.abs(video.currentTime - sb.ourSeek) < 0.1;
@@ -2885,6 +2902,7 @@
     // Another video than we know of (its start was missed: right after an ad, say).
     if (sb.videoId !== sbCurrentId()) return sbSync(video);
     if (!sb.segments.length) return;
+    runStep(sbMarks);
     if (video.seeking) return; // the playhead just moved: the "seeking" listener first notes whether that was you
     const player = video.closest(".html5-video-player");
     if (player?.classList.contains("ad-showing")) return; // an ad plays in the same element. UNSURE: class name
@@ -2911,6 +2929,59 @@
     if (!next) return;
     const ms = ((next.start - t) / (video.playbackRate || 1)) * 1000;
     if (ms < 5000) sb.timer = setTimeout(() => sbCheck(video), Math.max(0, ms) + 20); // farther away: timeupdate reschedules
+  }
+
+  const SB_MARK_MIN = 3; // px, so a short one in a long video is still seen
+  let sbMarkEls = [];
+  let sbMarksKey = ""; // what the marks were last drawn for
+
+  /**
+   * Mark what's skipped on the timeline. Each chapter has its own bar
+   * (.ytp-progress-list), and the marks go inside those: they get thicker with
+   * it on hover, and the gaps between chapters stay. Called often; only draws
+   * when something changed. UNSURE: the progress bar's class names, and the
+   * chapters' inline widths (only used to notice a change).
+   */
+  function sbMarks() {
+    if (!CONFIG.sponsorBlock || !CONFIG.sponsorBlockMarkColor) return;
+    const player = document.getElementById("movie_player");
+    const video = player?.querySelector("video");
+    if (!video || player.classList.contains("ad-showing")) return; // the ad's length; the marks are hidden meanwhile
+    const duration = video.duration;
+    const segments = duration > 0 && Number.isFinite(duration) && !sbChannelAllowed()
+      ? sb.segments.filter((s) => s.start < duration) : [];
+    const lists = segments.length ? [...player.querySelectorAll(".ytp-progress-bar .ytp-progress-list")] : [];
+    const key = !lists.length ? "" : [sb.videoId, duration, segments.length, video.style.width,
+      ...lists.map((l) => l.closest(".ytp-chapter-hover-container")?.style.width)].join("|");
+    if (key === sbMarksKey && sbMarkEls.every((el) => el.isConnected)) return;
+
+    for (const el of sbMarkEls) el.remove();
+    sbMarkEls = [];
+    sbMarksKey = "";
+    if (!lists.length) return;
+    const bar = lists[0].closest(".ytp-progress-bar").getBoundingClientRect();
+    if (!bar.width) return; // not on screen: the next call tries again
+    const spans = segments.map((s) => {
+      const start = Math.min((s.start / duration) * bar.width, bar.width - SB_MARK_MIN);
+      return [start, Math.max(Math.min(s.end / duration, 1) * bar.width, start + SB_MARK_MIN)];
+    });
+    const drawn = [];
+    for (const list of lists) {
+      const box = list.getBoundingClientRect();
+      const left = box.left - bar.left;
+      for (const [start, end] of spans) {
+        const from = Math.max(start - left, 0);
+        const to = Math.min(end - left, box.width);
+        if (to - from < 0.5) continue; // not in this chapter
+        const el = h("div", { class: "ytpod-sb-mark" });
+        el.style.left = `${(from / box.width) * 100}%`; // in %: right while the player is being resized, too
+        el.style.width = `${((to - from) / box.width) * 100}%`;
+        drawn.push([list, el]);
+      }
+    }
+    for (const [list, el] of drawn) list.append(el);
+    sbMarkEls = drawn.map(([, el]) => el);
+    sbMarksKey = key;
   }
 
   /** "1:18", "12:05", "1:02:33" */

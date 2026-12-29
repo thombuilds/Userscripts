@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes), with what's skipped in yellow on the timeline; Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.21.0
+// @version      1.22.0
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -208,7 +208,7 @@
     debug: false,
   };
 
-  const VERSION = "1.21.0"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.22.0"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -2717,6 +2717,9 @@
    *    the start of the last skipped segment and stops skipping it for this
    *    video, if the skip was just now (sponsorBlockUndoSeconds of video ago).
    *
+   *    Segments sent in for another length of the video are ignored: it has been
+   *    cut since, so they'd skip the wrong part (see sbPick).
+   *
    *    What's skipped is yellow on the timeline, like in the Playback app: also
    *    over the played part, so you can find it to go back to.
    * ==================================================================== */
@@ -2726,11 +2729,13 @@
     sponsor: "sponsor", selfpromo: "self-promotion", interaction: "interaction reminder",
     intro: "intro", outro: "outro", preview: "preview", filler: "filler", music_offtopic: "non-music part",
   };
-  const sbCache = new Map(); // video id → Promise<[{ start, end, category, uuid }]>
+  const sbCache = new Map(); // video id → Promise<[{ start, end, category, uuid, recorded }]>
   const sb = {
     videoId: "",
-    segments: [], // for sb.videoId, sorted by start, none overlapping
-    loaded: false, // segments are in
+    found: null, // everything SponsorBlock has for sb.videoId (null = no answer yet)
+    segments: [], // the ones to skip (see sbPick), sorted by start, none overlapping
+    pickedFor: 0, // the video length they were picked for
+    loaded: false, // segments are in and picked
     since: 0, // when sb.videoId became the current video
     movedTo: null, // where you moved the playhead before the segments were in
     disabled: new Set(), // segment UUIDs not to skip again (undone)
@@ -2763,16 +2768,10 @@
       // UNSURE: response shape { videoID, segments: [{ segment: [start, end], category, actionType, UUID }] }.
       return (entry?.segments || [])
         .filter((s) => s.actionType === "skip" && cats.includes(s.category) && Array.isArray(s.segment))
-        .map((s) => ({ start: Number(s.segment[0]), end: Number(s.segment[1]), category: s.category, uuid: s.UUID }))
+        .map((s) => ({ start: Number(s.segment[0]), end: Number(s.segment[1]), category: s.category, uuid: s.UUID,
+          recorded: Number(s.videoDuration) || 0 })) // the video's length when it was sent in, 0 = unknown
         .filter((s) => s.end - s.start >= 0.5)
-        .sort((a, b) => a.start - b.start)
-        // Overlapping segments count as one, so a skip (and its undo) covers all of them.
-        .reduce((out, s) => {
-          const last = out[out.length - 1];
-          if (last && s.start < last.end) last.end = Math.max(last.end, s.end);
-          else out.push(s);
-          return out;
-        }, []);
+        .sort((a, b) => a.start - b.start);
     })();
     sbCache.set(id, p);
     p.catch((e) => {
@@ -2837,7 +2836,9 @@
     const id = sbCurrentId();
     if (!id || id === sb.videoId) return;
     sb.videoId = id;
+    sb.found = null;
     sb.segments = [];
+    sb.pickedFor = 0;
     sb.loaded = false;
     sb.since = Date.now();
     sb.movedTo = null;
@@ -2854,11 +2855,8 @@
   function sbLoad(video, id, attempt = 1) {
     sbSegments(id).then((segs) => {
       if (sb.videoId !== id) return; // moved on meanwhile
-      sb.segments = segs;
-      sb.loaded = true;
-      if (sb.movedTo !== null) sb.userInside = sbSegmentAt(sb.movedTo)?.uuid || "";
-      // Always printed (one line per video), so you can see it's working.
-      console.info(`[YT Tweaks] SponsorBlock: ${segs.length} segment${segs.length === 1 ? "" : "s"} to skip in ${id}`);
+      sb.found = segs;
+      sbPick(video);
       runStep(sbMarks);
       sbCheck(video);
     }, () => {
@@ -2869,6 +2867,39 @@
     });
   }
 
+  const SB_LENGTH_SLACK = 2; // seconds: lengths are only given to the second or so
+
+  /**
+   * Pick the segments that are for the video as it is now. One sent in when the
+   * video had another length is likely somewhere else since. Needs the video's
+   * length, so it's done once that's known, and again if it changes.
+   */
+  function sbPick(video) {
+    const duration = video.duration;
+    if (!sb.found || duration === sb.pickedFor || !(duration > 0) || !Number.isFinite(duration)) return;
+    if (video.closest(".html5-video-player")?.classList.contains("ad-showing")) return; // the ad's length
+    if (sb.videoId !== sbCurrentId()) return; // the next video's length
+    const current = sb.found.filter((s) => !s.recorded || Math.abs(s.recorded - duration) <= SB_LENGTH_SLACK);
+    const before = sb.loaded ? sb.segments.length : -1;
+    // Overlapping segments count as one, so a skip (and its undo) covers all of them.
+    sb.segments = current.reduce((out, s) => {
+      const last = out[out.length - 1];
+      if (last && s.start < last.end) last.end = Math.max(last.end, s.end);
+      else out.push({ ...s }); // a copy: sb.found stays as it came
+      return out;
+    }, []);
+    sb.pickedFor = duration;
+    if (!sb.loaded && sb.movedTo !== null) sb.userInside = sbSegmentAt(sb.movedTo)?.uuid || "";
+    sb.loaded = true;
+    // Always printed (one line per video), so you can see it's working.
+    const n = sb.segments.length;
+    const outdated = sb.found.length - current.length;
+    if (n !== before) {
+      console.info(`[YT Tweaks] SponsorBlock: ${n} segment${n === 1 ? "" : "s"} to skip in ${sb.videoId}` +
+        (outdated ? ` (${outdated} ignored: for another length of the video)` : ""));
+    }
+  }
+
   /** Listen to one <video> element (YouTube usually keeps the same one across videos). */
   function sbAttach(video) {
     if (video.dataset.ytpodSb) return;
@@ -2876,7 +2907,10 @@
     video.addEventListener("timeupdate", () => sbCheck(video));
     video.addEventListener("play", () => sbCheck(video));
     video.addEventListener("ratechange", () => sbSchedule(video));
-    video.addEventListener("durationchange", () => runStep(sbMarks));
+    video.addEventListener("durationchange", () => {
+      sbPick(video);
+      runStep(sbMarks);
+    });
     video.addEventListener("pause", () => clearTimeout(sb.timer));
     video.addEventListener("seeking", () => {
       const ours = Math.abs(video.currentTime - sb.ourSeek) < 0.1;
@@ -2901,8 +2935,9 @@
     if (!CONFIG.sponsorBlock) return;
     // Another video than we know of (its start was missed: right after an ad, say).
     if (sb.videoId !== sbCurrentId()) return sbSync(video);
-    if (!sb.segments.length) return;
+    sbPick(video);
     runStep(sbMarks);
+    if (!sb.segments.length) return;
     if (video.seeking) return; // the playhead just moved: the "seeking" listener first notes whether that was you
     const player = video.closest(".html5-video-player");
     if (player?.classList.contains("ad-showing")) return; // an ad plays in the same element. UNSURE: class name

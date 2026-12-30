@@ -11,8 +11,8 @@ const RULES = {
   CW11: "Junk tiles from a damaged saved list",
   CW12: "Removed video stays on screen for a moment",
   W1: "Watch later button belongs to another video", W2: "Clicking Watch later saved or removed the wrong video", W3: "Tile has no Watch later button, or two", W4: "Watch later button shows the wrong state", W5: "Watch later button stuck as busy", W6: "\"Save to Watch later\" removed the video",
-  N6: "Cmd-click closed the Podcasts page", P8: "Going Back to Podcasts lost your place", P9: "Refresh skipped a tab", P10: "Wrong thumbnail size", W7: "Watch later list fetched too often, or not when it should be",
-  CW13: "Can't remove a video from the row", CW14: "Simple tiles used just because the tab was in the background",
+  N6: "Cmd-click closed the Podcasts page", P8: "Going Back to Podcasts lost your place", P9: "Refresh skipped a tab", P10: "Wrong thumbnail size", P11: "Thumbnails all download at once", H8: "Sidebar thumbnail starts at the wrong size", W7: "Watch later list fetched too often, or not when it should be",
+  CW15: "Home stays hidden though its row is ready", CW13: "Can't remove a video from the row", CW14: "Simple tiles used just because the tab was in the background",
   Q1: "Video quality not set to the CONFIG maximum",
 };
 

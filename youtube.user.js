@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes), with what's skipped in yellow on the timeline; Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.22.0
+// @version      1.22.1
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -208,7 +208,7 @@
     debug: false,
   };
 
-  const VERSION = "1.22.0"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.22.1"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -329,7 +329,8 @@
    */
   function thumbImg(id) {
     const url = (name) => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/${name}.jpg`;
-    const img = h("img", { src: url("hq720"), alt: "", loading: "lazy" });
+    // loading before src: Safari ignores "lazy" once src is set, and fetches every thumbnail at once.
+    const img = h("img", { loading: "lazy", src: url("hq720"), alt: "" });
     const small = () => { if (!img.src.includes("/mqdefault")) img.src = url("mqdefault"); };
     img.addEventListener("load", () => img.naturalWidth <= 120 && small());
     img.addEventListener("error", small);
@@ -2163,10 +2164,10 @@
       }
       html.ytpod-side-scrolling ytd-video-preview,
       html.ytpod-side-scrolling #video-preview { display: none !important; }`;
-    if (CONFIG.sidebarThumbWidth) { // UNSURE: lockup class names (old "-wiz" and new spellings both matched)
+    if (CONFIG.sidebarThumbWidth) { // UNSURE: lockup class names (as of Dec 2026); compactSidebar is the backup
       const w = CONFIG.sidebarThumbWidth;
       css += `
-      ytd-watch-flexy #secondary yt-lockup-view-model [class*="__content-image"] {
+      ytd-watch-flexy #secondary .ytLockupViewModelHorizontal .ytLockupViewModelContentImage {
         width: ${w}px !important; min-width: ${w}px !important; max-width: ${w}px !important; flex: none !important;
       }
       .ytpod-side-thumb {
@@ -2177,9 +2178,7 @@
         width: ${w}px !important; flex: none !important;
       }
       ytd-watch-flexy #secondary yt-lockup-view-model h3,
-      ytd-watch-flexy #secondary yt-lockup-view-model h3 * { font-size: 14px !important; line-height: 20px !important; }
-      ytd-watch-flexy #secondary yt-lockup-view-model [class*="metadata"] [class*="metadata-row"],
-      ytd-watch-flexy #secondary yt-lockup-view-model [class*="metadata"] [class*="metadata-row"] * { font-size: 12px !important; line-height: 18px !important; }`;
+      ytd-watch-flexy #secondary yt-lockup-view-model h3 * { font-size: 14px !important; line-height: 20px !important; }`;
     }
     if (CONFIG.playerRadius) { // UNSURE: ytd-watch-flexy's fullscreen attribute
       const r = CONFIG.playerRadius;
@@ -3306,7 +3305,7 @@
     wlRaf ||= requestAnimationFrame(() => {
       wlRaf = 0;
       runStep(addWlButtons);
-      if (!cw.el?.isConnected) runStep(ensureContinueWatching);
+      if (!cw.el?.isConnected || cwReadyToShow()) runStep(ensureContinueWatching);
     });
   }
 
@@ -3877,6 +3876,13 @@
   }
 
   const showHome = () => document.documentElement.classList.add("ytpod-cw-ready");
+
+  /** Is something still kept out of sight (Home, or refreshed tiles) though its tiles have all drawn by now? */
+  function cwReadyToShow() {
+    if (location.pathname !== "/") return false;
+    if (cw.stage) return [...cw.stage.children].every(cwTileDrawn);
+    return cw.known && !document.documentElement.classList.contains("ytpod-cw-ready") && [...cw.grid.children].every(cwTileDrawn);
+  }
 
   /** Put (or keep) the row above Home's grid, with the current list. If that breaks, Home must still show. */
   function ensureContinueWatching() {

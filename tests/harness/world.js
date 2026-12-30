@@ -47,7 +47,7 @@ const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, "0")).join("")
 const T0 = Date.UTC(2026, 11, 20, 12, 0, 0);
 const CHANNELS = [
   { name: "MrBeast", handle: "@MrBeast", script: "not" }, { name: "Johnny Harris", handle: "@johnnyharris", script: "not" },
-  { name: "jesse", handle: "@jesseirl", script: "not" }, { name: "Vox", handle: "@Vox", script: "not" },
+  { name: "Digital Foundry", handle: "@pretendfoundry", script: "not" }, { name: "Vox", handle: "@Vox", script: "not" },
   { name: "Lex Fridman", handle: "@lexfridman" }, { name: "Huberman Lab", handle: "@hubermanlab" },
   { name: "Cooking Corner", handle: "@cookingcorner" }, { name: "Vilnius Vlogs", handle: "@vilniusvlogs" },
   { name: "Žalias Miškas", handle: "@%C5%BDaliasMi%C5%A1kas" }, { name: "Deep Talks", handle: "@deeptalks" },
@@ -195,6 +195,7 @@ class World {
 
   // ---- what's right (written from the CONFIG comments, not from the script's code) ----
   isPodcast(v, marks) {
+    if (v.years >= 1) return false; // podcastsHideOlderThanYears: also on channels you marked
     const m = marks.videos[v.id] || marks.channels[v.ch.i];
     if (m === "pod") return true; if (m === "not") return false;
     if (m !== "none" && v.ch.script === "not") return false;

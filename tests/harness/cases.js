@@ -54,11 +54,11 @@ const CASES = [
     await setOverrides(W, { videos: {}, channels: { "@hubermanlab": "not", "huberman lab": "not" }, info: { "@hubermanlab": { name: "Huberman Lab", handle: "@hubermanlab" } } }); p = W.page; if (of(a).length || !of(b).length) W.fail("P3", "marks saved by an older version"); } },
   { name: "a script channel listed by name, then marked and cleared", url: "/#podcasts", run: async (W) => {
     const j = W.channels[2], v = W.playable.find((x) => x.dur >= 2400 && x.ch !== j); v.ch = j; for (const x of W.playable) if (x.ch === j && x !== v) x.ch = W.channels[6]; v.ageSec = 60; v.ageText = "1 minute ago"; v.years = 0;
-    await setOverrides(W, { videos: {}, channels: { jesse: "pod" }, info: {} }); const p = W.page, tile = () => subsTiles(p).find((x) => idIn(x) === v.id), saved = () => JSON.parse(W.ls.get("ytpod:overrides")).channels;
-    if (!tile() || saved()["@jesseirl"] !== "pod" || saved().jesse) return W.fail("P3", "old mark by name: " + JSON.stringify(saved()));
-    press(p, tile().querySelectorAll(".ytpod-btn")[0]); await wait(W, 300); if (!tile() || saved()["@jesseirl"] !== "none") W.fail("P3", "cleared: " + JSON.stringify(saved()));
-    press(p, p.$$(".ytpod-head-actions button")[0]); if (p.$$(".ytpod-dialog li").some((x) => /jesse/i.test(x.textContent))) W.fail("P3", "still in the list"); key(p, "Escape");
-    press(p, tile().querySelectorAll(".ytpod-btn")[1]); await wait(W, 300); if (tile() || saved()["@jesseirl"] !== "not") W.fail("P3", "marked: " + JSON.stringify(saved())); } },
+    await setOverrides(W, { videos: {}, channels: { "digital foundry": "pod" }, info: {} }); const p = W.page, tile = () => subsTiles(p).find((x) => idIn(x) === v.id), saved = () => JSON.parse(W.ls.get("ytpod:overrides")).channels;
+    if (!tile() || saved()["@pretendfoundry"] !== "pod" || saved()["digital foundry"]) return W.fail("P3", "old mark by name: " + JSON.stringify(saved()));
+    press(p, tile().querySelectorAll(".ytpod-btn")[0]); await wait(W, 300); if (!tile() || saved()["@pretendfoundry"] !== "none") W.fail("P3", "cleared: " + JSON.stringify(saved()));
+    press(p, p.$$(".ytpod-head-actions button")[0]); if (p.$$(".ytpod-dialog li").some((x) => /digital foundry|pretendfoundry/i.test(x.textContent))) W.fail("P3", "still in the list"); key(p, "Escape");
+    press(p, tile().querySelectorAll(".ytpod-btn")[1]); await wait(W, 300); if (tile() || saved()["@pretendfoundry"] !== "not") W.fail("P3", "marked: " + JSON.stringify(saved())); } },
   { name: "Watch later list while watching for half an hour", run: async (W) => {
     await wait(W, 4000); await openWith(W, []); const p = W.page, n = () => W.count["req:wl"] || 0, had = n(); p.player.media.dur = 1e5; await wait(W, 1800000); if (n() - had > 2) W.fail("W7", `${n() - had} times in 30 min`);
     p.toBackground(true); await wait(W, 1200000); const away = n(); p.toBackground(false); await wait(W, 3000); if (n() - away !== 1) W.fail("W7", `${n() - away} times on coming back to the tab`); if (away - n() > 1) W.fail("W7", "in a background tab"); } },
@@ -145,6 +145,18 @@ const CASES = [
   { name: "a tile reused before the script first saw it, link before age", env: { staged: true }, run: async (W) => {
     await wait(W, 6000); const p = W.page, vids = (old) => W.videos.filter((v) => v.kind === "video" && (old ? v.years >= 2 : !v.years)), [olds, news] = [vids(true), vids(false)], c = p.grid("home"), at = c.children.length;
     for (let i = 0; i < 8; i++) p.place(c, at + i, olds[i % olds.length]); await wait(W, 10); for (let i = 0; i < 8; i++) p.fillItem(c.children[at + i], news[i % news.length], "lockup"); await wait(W, 6000); } },
+  { name: "thumbnails set to lazy before their address", url: "/#podcasts", run: async (W) => {
+    await wait(W, 8000); const imgs = W.page.$$("#ytpod-page .ytpod-thumb img"); if (!imgs.length) throw new Error("no thumbnails"); // Safari ignores lazy after src
+    for (const img of imgs) { const names = [...img.attributes].map((a) => a.name); if (img.getAttribute("loading") !== "lazy" || names.indexOf("loading") > names.indexOf("src")) return W.fail("P11", names.join(" ")); } } },
+  { name: "Home shows as soon as the row's tiles have drawn", run: async (W) => {
+    let drawn = 0; for (let i = 0; i < 600; i++) {
+      const p = W.page, c = p?.app && p.grid("home"), row = c && [...p.$$("#ytpod-cw > .ytpod-grid:not(.ytpod-cw-stage) > *")];
+      if (row?.length && c.children.length) { if (!drawn && row.every(idIn)) drawn = W.now; if (p.visible(c)) { if (drawn && W.now - drawn > 60) W.fail("CW15", `${W.now - drawn} ms later`); return; } }
+      await wait(W, 10); }
+    W.fail("CW8", "never shown"); } },
+  { name: "small thumbnails beside the video from the first paint", run: async (W) => {
+    await wait(W, 4000); await openWith(W, []); const p = W.page, box = p.mk("div", { class: "ytLockupViewModelContentImage" }), side = p.$("#secondary"); if (!side.closest("ytd-watch-flexy")) throw new Error("no watch page");
+    side.append(p.mk("div", { class: "ytLockupViewModelHorizontal" }, box)); const w = p.w.getComputedStyle(box).width; if (w !== "200px") W.fail("H8", w); box.parentElement.remove(); } },
   { name: "IF YouTube reuses tiles with no other page activity", env: { quiet: true, churn: false }, run: async (W) => {
     await wait(W, 5000); await does(W, "video"); await wait(W, 12000); const p = W.page; p.rel = p.rel.slice().reverse(); p.drawRelated(); await wait(W, 4000); } },
 ];

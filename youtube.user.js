@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes), with what's skipped in yellow on the timeline; Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.22.1
+// @version      1.23.0
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -171,7 +171,9 @@
     shortsLabel: "Shorts", // as written in YouTube's UI language
     // Shelves (sections with a heading, e.g. "Most relevant" on Subscriptions)
     // to hide, by their title as written in YouTube's UI language.
-    hideShelves: ["Most relevant"],
+    hideShelves: ["Most relevant", "YouTube Playables"],
+    // The games section ("YouTube Playables"), recognized by its links, so it never flashes.
+    hidePlayables: true,
     // Left sidebar sections to hide, by their heading as written in YouTube's UI
     // language ("Subscriptions" = the list of your channels; the plain
     // Subscriptions entry below Podcasts stays).
@@ -208,7 +210,7 @@
     debug: false,
   };
 
-  const VERSION = "1.22.1"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.23.0"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -1345,7 +1347,7 @@
     if (document.getElementById("ytpod-style")) return;
     const style = document.createElement("style");
     style.id = "ytpod-style";
-    style.textContent = CSS + playerCss() + versionCss() + shortsCss() + gridCss() + guideCss() + shelfHoldCss() + cwCss(); // textContent on <style> is fine under Trusted Types
+    style.textContent = CSS + playerCss() + versionCss() + shortsCss() + gridCss() + guideCss() + shelfHoldCss() + playablesCss() + cwCss(); // textContent on <style> is fine under Trusted Types
     (document.head || document.documentElement).appendChild(style);
   }
 
@@ -3439,6 +3441,10 @@
     }
     if (settling) ageTimer ||= setTimeout(() => { ageTimer = 0; scheduleTick(); }, 1000);
   }
+
+  // UNSURE: the games' link format and element names (hideShelves matches the heading as a backup).
+  const playablesCss = () => CONFIG.hidePlayables ? `
+      :is(ytd-rich-section-renderer, ytd-shelf-renderer):has(a[href^="/playables"], ytd-mini-game-card-view-model, mini-game-card-view-model) { display: none !important; }` : "";
 
   // UNSURE: page-subtype attribute.
   const shelfHoldCss = () => CONFIG.hideShelves.length ? `

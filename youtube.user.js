@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes), with what's skipped in yellow on the timeline; Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.23.0
+// @version      1.23.1
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -171,7 +171,7 @@
     shortsLabel: "Shorts", // as written in YouTube's UI language
     // Shelves (sections with a heading, e.g. "Most relevant" on Subscriptions)
     // to hide, by their title as written in YouTube's UI language.
-    hideShelves: ["Most relevant", "YouTube Playables"],
+    hideShelves: ["Most relevant", "Breaking news", "YouTube Playables"],
     // The games section ("YouTube Playables"), recognized by its links, so it never flashes.
     hidePlayables: true,
     // Left sidebar sections to hide, by their heading as written in YouTube's UI
@@ -210,7 +210,7 @@
     debug: false,
   };
 
-  const VERSION = "1.23.0"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.23.1"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -3366,8 +3366,8 @@
 
   /**
    * Shelves listed in CONFIG.hideShelves, matched by their heading text.
-   * On Subscriptions, CSS (shelfHoldCss) keeps every shelf hidden until this
-   * has checked it, so "Most relevant" never flashes. A shelf whose heading
+   * On Subscriptions and Home, CSS (shelfHoldCss) keeps every shelf hidden until this
+   * has checked it, so "Most relevant" or "Breaking news" never flashes. A shelf whose heading
    * hasn't rendered yet stays held; one with no heading at all is let through
    * after 2 s. Checked again every time, as YouTube may reuse a shelf.
    */
@@ -3448,7 +3448,7 @@
 
   // UNSURE: page-subtype attribute.
   const shelfHoldCss = () => CONFIG.hideShelves.length ? `
-      ytd-browse[page-subtype="subscriptions"] :is(ytd-rich-section-renderer, ytd-shelf-renderer):not([data-ytpod-shelf]) { display: none !important; }` : "";
+      ytd-browse:is([page-subtype="subscriptions"], [page-subtype="home"]) :is(ytd-rich-section-renderer, ytd-shelf-renderer):not([data-ytpod-shelf]) { display: none !important; }` : "";
 
   /**
    * Sidebar sections listed in CONFIG.hideGuideSections.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks (Podcasts page, player, compact Home)
 // @description  Separate "Podcasts" page in the sidebar, between plain "Subscriptions" and "Watch later" / "History" / "Playlists" entries; trimmed player (no subtitles/AirPlay, highest quality up to 1440p, minimal settings menu, Picture-in-Picture button, "s" toggles a 1-hour sleep timer); SponsorBlock skipping ("u" undoes), with what's skipped in yellow on the timeline; Watch later button next to the three-dots menu; compact Home grid with a "Continue watching" row.
-// @version      1.23.1
+// @version      1.23.2
 // @updateURL    https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @downloadURL  https://raw.githubusercontent.com/thombuilds/Userscripts/main/youtube.user.js
 // @match        https://www.youtube.com/*
@@ -142,6 +142,9 @@
     // Set sleepKey: "" to turn it off. sleepMinutes must be one of the menu's options.
     sleepKey: "s",
     sleepMinutes: 60,
+    // Scrolling the volume (two fingers on the trackpad, or a wheel) shows the
+    // level in a bubble with a moving bar at the top of the video.
+    volumeBubble: true,
     // Watch page: the recommended videos on the right scroll on their own,
     // so the video stays in view while you browse them.
     scrollableSidebar: true,
@@ -210,7 +213,7 @@
     debug: false,
   };
 
-  const VERSION = "1.23.1"; // keep in sync with @version; shown on the Podcasts page and in the console
+  const VERSION = "1.23.2"; // keep in sync with @version; shown on the Podcasts page and in the console
   const HASH = "#" + CONFIG.hash;
   const log = (...a) => CONFIG.debug && console.log("[YT Podcasts]", ...a);
 
@@ -2146,13 +2149,20 @@
       .ytpod-pip-button svg { width: 24px; height: 24px; flex: none; }
       /* Sleep-timer hotkey clicks through the gear menu; keep that invisible. */
       html.ytpod-sleep-auto .ytp-settings-menu, html.ytpod-sleep-auto .ytp-popup { opacity: 0 !important; }
-      .ytpod-player-toast {
+      .ytpod-player-toast, .ytpod-volume {
         position: absolute; top: 10%; left: 50%; transform: translateX(-50%); z-index: 80;
         padding: 10px 20px; border-radius: 20px; pointer-events: none; white-space: nowrap;
         background: rgba(0,0,0,.7); color: #fff; font: 500 18px/24px Roboto, Arial, sans-serif;
         transition: opacity .4s;
       }
-      .ytpod-player-toast.ytpod-fade { opacity: 0; }
+      .ytpod-player-toast.ytpod-fade, .ytpod-volume.ytpod-fade { opacity: 0; }
+      .ytpod-volume { display: flex; align-items: center; gap: 12px; }
+      .ytpod-volume-bar { width: 140px; height: 4px; border-radius: 2px; overflow: hidden; background: rgba(255,255,255,.3); }
+      .ytpod-volume-fill {
+        width: 100%; height: 100%; background: #fff; transform: scaleX(0); transform-origin: left;
+        transition: transform .12s ease-out;
+      }
+      .ytpod-volume-text { min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
       /* YouTube's own "Sleep timer set" notification (bottom left) after our hotkey. UNSURE: element names. */
       html.ytpod-quiet-toast tp-yt-paper-toast, html.ytpod-quiet-toast yt-notification-action-renderer,
       html.ytpod-quiet-toast yt-snackbar-container, html.ytpod-quiet-toast snackbar-container { display: none !important; }
@@ -2598,6 +2608,44 @@
     player.appendChild(el);
     setTimeout(() => el.classList.add("ytpod-fade"), 1800);
     setTimeout(() => el.remove(), 2200);
+  }
+
+  /*
+   * Volume bubble. YouTube changes the volume when you scroll over its volume
+   * control but doesn't show it moving. This only watches: a volume change
+   * right after scrolling on the player shows the new level.
+   */
+  let volumeWheelAt = 0;
+  let volumeEl = null;
+  let volumeFadeTimer = 0;
+  function showVolume(player, percent) {
+    if (!volumeEl || volumeEl.parentElement !== player) {
+      volumeEl?.remove();
+      volumeEl = h("div", { class: "ytpod-volume ytpod-fade", "aria-hidden": "true" },
+        h("div", { class: "ytpod-volume-bar" }, h("div", { class: "ytpod-volume-fill" })),
+        h("div", { class: "ytpod-volume-text" }));
+      player.appendChild(volumeEl);
+    }
+    volumeEl.querySelector(".ytpod-volume-fill").style.transform = `scaleX(${percent / 100})`;
+    volumeEl.querySelector(".ytpod-volume-text").textContent = `${percent}%`;
+    volumeEl.classList.remove("ytpod-fade");
+    clearTimeout(volumeFadeTimer);
+    volumeFadeTimer = setTimeout(() => volumeEl?.classList.add("ytpod-fade"), 900);
+  }
+  if (CONFIG.volumeBubble) {
+    document.addEventListener("wheel", (e) => {
+      if (e.target instanceof Element && e.target.closest("#movie_player")) volumeWheelAt = Date.now();
+    }, { capture: true, passive: true });
+    // Media events don't bubble, but they can be caught on the way down.
+    document.addEventListener("volumechange", (e) => {
+      if (Date.now() - volumeWheelAt > 500 || !(e.target instanceof HTMLVideoElement)) return;
+      const player = e.target.closest("#movie_player");
+      if (!player) return;
+      // The player's own number when we can reach it: video.volume can be lower (loudness leveling).
+      const level = typeof player.getVolume === "function" ? player.getVolume() : e.target.volume * 100;
+      const muted = typeof player.isMuted === "function" ? player.isMuted() : e.target.muted;
+      showVolume(player, muted ? 0 : Math.max(0, Math.min(100, Math.round(level) || 0)));
+    }, true);
   }
 
   /** Hotkey: sleep timer off → set it to sleepMinutes; on → turn it off. */
